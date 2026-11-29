@@ -29,7 +29,7 @@ plan tests => 1
             + 4  # 0 / undef arguments to urandom*
             + 1  # urandomb native range
             + 1  # urandomb bigint range
-            + 3  # urandomm
+            + 4  # urandomm
             + 5  # urandomr
             + 7  # random_bytes / entropy_bytes
             + 2  # irand stream continuity across buffer boundaries
@@ -384,6 +384,16 @@ ok(!eval { entropy_bytes("4foo"); }, "entropy_bytes rejects invalid input");
 is(urandomb(0),0,"urandomb(0) returns 0");
 ok(!eval { urandomm(0); }, "urandomm(0) is rejected");
 is(urandomm(1),0,"urandomm(1) returns 0");
+
+SKIP: {
+  skip "native 64-bit urandomm", 1
+    unless $use64 && Math::Prime::Util::prime_get_config()->{'xs'};
+  csrand(55);
+  my @expected = (irand32(), irand32());
+  csrand(55);
+  is_deeply([urandomm("4294967296"), irand32()], \@expected,
+            "urandomm(2^32) consumes exactly one 32-bit draw");
+}
 
 #######
 

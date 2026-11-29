@@ -34,9 +34,9 @@ subtest 'randperm', sub {
   is("@p50k7", "@p50", "randperm(n,k) matches full permutation prefix");
 
   SKIP: {
-    skip "native randperm table boundary", 6 unless $usexs;
+    skip "native randperm tables", 8 unless $usexs;
     my $k = 4096;
-    for my $n (65535 .. 65537) {
+    for my $n (65535, 65536, 65537, 100003) {
       csrand(55);
       my @got = randperm($n,$k);
       my $next = irand();

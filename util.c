@@ -2781,6 +2781,21 @@ void randperm(void* ctx, UV n, UV k, UV *S) {
       T[j] = T[i];
     }
     Safefree(T);
+#if BITS_PER_WORD > 32
+  } else if (n-1 <= UINT32_MAX) {      /* k of n.  Indices fit in uint32_t. */
+    uint32_t *T;
+    if (n > (UV)(MAX_SIZET / sizeof(*T)))
+      croak("randperm: requested permutation is too large");
+    New(0, T, n, uint32_t);
+    for (i = 0; i < n; i++)
+      T[i] = (uint32_t)i;
+    for (i = 0; i < k; i++) {
+      j = i + urandomm64(ctx,n-i);     /* The bound can be 2^32. */
+      S[i] = T[j];
+      T[j] = T[i];
+    }
+    Safefree(T);
+#endif
   } else {                              /* k of n.  FYK shuffle n, pick k */
     UV *T;
     if (n > (UV)(MAX_SIZET / sizeof(UV)))
