@@ -33,6 +33,10 @@ my %mertens = (
      8192 =>   22,
 );
 my %big_mertens = (
+     1055 =>   -6,     # 32*33-1: the endpoint correction applies
+     1056 =>   -6,     # 32*33: it no longer applies
+     1088 =>   -8,     # 33*33-1
+     1089 =>   -8,     # 33*33: the square root increases
    100000 =>  -48,
    444444 =>  -37,
   1000000 =>  212,

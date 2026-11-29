@@ -246,7 +246,7 @@ static IV _mertens_uv_to_iv(UV n)
 static IV _rmertens(mertens_context_t* ctx, UV n) {
   const UV maxmu = ctx->maxmu;
   const short* M = ctx->M;
-  UV s, k, ns, nk, nk1;
+  UV s, rem, k, ns, nk, nk1;
   UV sum;
   IV cached, mnk;
 
@@ -257,21 +257,28 @@ static IV _rmertens(mertens_context_t* ctx, UV n) {
     return cached;
 
   s = isqrt(n);
-  ns = n / (s+1);
+  rem = n - s*s;
+  /* n/(s+1) is s-1 below s*(s+1), and s otherwise. */
+  ns = s - (rem < s);
 
   /* Merge the two defining sums and reuse each quotient division. */
-  if (s != ns && s != ns+1) croak("mertens  s / ns");
   nk  = n;
   nk1 = n/2;
   sum = 1 - nk1 - (nk & 1);
-  for (k = 2; k <= ns; k++) {
+  for (k = 2; k <= ns && nk1 > maxmu; k++) {
     nk = nk1;
     nk1 = n/(k+1);
-    mnk = (nk <= maxmu) ? M[nk] : _rmertens(ctx, nk);
+    mnk = _rmertens(ctx, nk);
     sum -= (UV)mnk + (UV)(IV)M[k] * (nk-nk1);
   }
-  if (s > ns)
-    sum -= (UV)(IV)M[s] * (n/s - n/(s+1));
+  /* The quotients only decrease, so the rest are direct table lookups. */
+  for (; k <= ns; k++) {
+    nk = nk1;
+    nk1 = n/(k+1);
+    sum -= (UV)(IV)M[nk] + (UV)(IV)M[k] * (nk-nk1);
+  }
+  if (rem < s)  /* n/s == s and ns == s-1. */
+    sum -= (UV)(IV)M[s];
 
   cached = _mertens_uv_to_iv(sum);
   _insert_mert_hash(ctx->H, ctx->hsize, n, cached);
@@ -297,6 +304,9 @@ static mertens_context_t* _mertens_context_create(UV n) {
   /* A 16-bit signed short will overflow at maxmu > 7613644883 */
   if (maxmu > UVCONST(7613644883))  maxmu = UVCONST(7613644883);
 #endif
+
+  /* Trade some recursion for less sieving once the table is large enough. */
+  if (maxmu >= 16384) maxmu /= 2;
 
   /* _rmertens uses direct M[k] and M[s] lookups through sqrt(n). */
   if (maxmu < sqrtn) maxmu = sqrtn;

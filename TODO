@@ -660,3 +660,5 @@ OEIS lucky numbers:
 - do a check that we don't use uint64_t without support
 
 - Consider pushing montmath x86 inside mont64.h, everyone uses that.
+
+- quicksort, check arXiv:2112.11127 for possible base case
