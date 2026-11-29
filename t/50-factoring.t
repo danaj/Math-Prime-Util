@@ -171,6 +171,11 @@ subtest 'divisors', sub {
   }
 
   ####  divisors with a second argument
+  is_deeply( [divisors(144, 27)], [1,2,3,4,6,8,9,12,16,18,24],
+             "bounded divisors respect prime exponents" );
+  is(scalar divisors(144, 27), 11, "bounded divisor count respects prime exponents");
+  is_deeply( [divisors(4096*1009, 256)], [map { 1 << $_ } 0..8],
+             "bounded divisors skip higher powers and larger primes" );
   is_deeply( [divisors(5040, 120)],
              [1,2,3,4,5,6,7,8,9,10,12,14,15,16,18,20,21,24,28,30,35,36,40,42,45,48,56,60,63,70,72,80,84,90,105,112,120],
              "divisors(5040, 120)" );

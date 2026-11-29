@@ -462,8 +462,10 @@ static UV _divisors_from_factors(UV* res, factored_t nf, UV k) {
   for (i = 0; i < nf.nfactors; i++) {
     UV s, scount = count, p = nf.f[i], mult = 1;
     uint32_t j, e = nf.e[i];
+    if (p > k) break;  /* The prime factors are sorted. */
     for (j = 0; j < e; j++) {
       mult *= p;
+      if (mult > k) break;
       for (s = 0; s < scount; s++) {
         UV t = res[s] * mult;
         if (t <= k)
