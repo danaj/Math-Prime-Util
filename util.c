@@ -2734,7 +2734,7 @@ void randperm(void* ctx, UV n, UV k, UV *S) {
   if (k == n) {                         /* n of n.  FYK shuffle. */
     for (i = 0; i < n; i++)
       S[i] = i;
-    for (i = 0; i < k && i <= n-2; i++) {
+    for (i = 0; i < n-1; i++) {
       j = urandomm64(ctx,n-i);
       { UV t = S[i]; S[i] = S[i+j]; S[i+j] = t; }
     }
@@ -2770,12 +2770,12 @@ void randperm(void* ctx, UV n, UV k, UV *S) {
     /* If n is quite large, use dynamic FYK map for memory reasons */
     randperm_sparse_fy_hash(ctx, n, k, S);
 
-  } else if (n < 65536) {               /* k of n.  FYK shuffle small n */
+  } else if (n <= 65536) {              /* k of n.  Indices fit in uint16_t. */
     uint16_t *T;
     New(0, T, n, uint16_t);
     for (i = 0; i < n; i++)
       T[i] = i;
-    for (i = 0; i < k && i <= n-2; i++) {
+    for (i = 0; i < k; i++) {
       j = i + urandomm32(ctx,n-i);
       S[i] = T[j];
       T[j] = T[i];
@@ -2788,7 +2788,7 @@ void randperm(void* ctx, UV n, UV k, UV *S) {
     New(0, T, n, UV);
     for (i = 0; i < n; i++)
       T[i] = i;
-    for (i = 0; i < k && i <= n-2; i++) {
+    for (i = 0; i < k; i++) {
       j = i + urandomm64(ctx,n-i);
       S[i] = T[j];
       T[j] = T[i];

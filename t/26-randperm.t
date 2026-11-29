@@ -3,7 +3,7 @@ use strict;
 use warnings;
 
 use Test::More;
-use Math::Prime::Util qw/randperm shuffle vecsample csrand irand/;
+use Math::Prime::Util qw/randperm shuffle vecsample csrand irand urandomm/;
 
 my $extra = defined $ENV{EXTENDED_TESTING} && $ENV{EXTENDED_TESTING};
 my $usexs  = Math::Prime::Util::prime_get_config->{'xs'};
@@ -32,6 +32,25 @@ subtest 'randperm', sub {
   my @p50 = randperm(50);
   $#p50 = 6;
   is("@p50k7", "@p50", "randperm(n,k) matches full permutation prefix");
+
+  SKIP: {
+    skip "native randperm table boundary", 6 unless $usexs;
+    my $k = 4096;
+    for my $n (65535 .. 65537) {
+      csrand(55);
+      my @got = randperm($n,$k);
+      my $next = irand();
+
+      csrand(55);
+      my @pool = (0 .. $n-1);
+      for my $i (0 .. $k-1) {
+        my $j = $i + urandomm($n-$i);
+        @pool[$i,$j] = @pool[$j,$i];
+      }
+      is_deeply(\@got, [@pool[0 .. $k-1]], "randperm($n,$k) matches Fisher-Yates");
+      is($next, irand(), "randperm($n,$k) leaves the expected RNG state");
+    }
+  }
 
   my @p128 = randperm(128);
   isnt("@p128", join(" ",0..127), "randperm(128) shuffles");
