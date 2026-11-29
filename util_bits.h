@@ -45,34 +45,32 @@
     if (_BitScanReverse(&lz, n))   return (int)lz; else return 0;
    #endif
  }
-#elif BITS_PER_WORD == 64
- static const unsigned char _debruijn64[64] = {
-     63, 0,58, 1,59,47,53, 2, 60,39,48,27,54,33,42, 3, 61,51,37,40,49,18,28,20,
-     55,30,34,11,43,14,22, 4, 62,57,46,52,38,26,32,41, 50,36,17,19,29,10,13,21,
-     56,45,25,31,35,16, 9,12, 44,24,15, 8,23, 7, 6, 5 };
- static MAYBE_UNUSED int ctz(UV n) {
-   return n ? _debruijn64[((n & -n)*UVCONST(0x07EDD5E59A4E28C2)) >> 58] : 64;
- }
- static MAYBE_UNUSED int log2floor(UV n) {
-   if (n == 0) return 0;
-   n |= n >> 1;   n |= n >> 2;   n |= n >> 4;
-   n |= n >> 8;   n |= n >> 16;  n |= n >> 32;
-   return _debruijn64[((n-(n>>1))*UVCONST(0x07EDD5E59A4E28C2)) >> 58];
- }
 #else
- static const unsigned char _trail_debruijn32[32] = {
-      0, 1,28, 2,29,14,24, 3,30,22,20,15,25,17, 4, 8,
-     31,27,13,23,21,19,16, 7,26,12,18, 6,11, 5,10, 9 };
- static MAYBE_UNUSED int ctz(UV n) {
-   return n ? _trail_debruijn32[((n & -n) * UVCONST(0x077CB531)) >> 27] : 32;
+ /* Index a nonzero mask made of contiguous low ones.  Kim Walisch's
+  * n ^ (n-1) transform lets ctz use the same lookup as log2floor. */
+ static INLINE int _debruijn_index(UV mask) {
+   #if BITS_PER_WORD == 64
+    static const unsigned char index[64] = {
+        0,47, 1,56,48,27, 2,60, 57,49,41,37,28,16, 3,61, 54,58,35,52,50,42,21,44,
+       38,32,29,23,17,11, 4,62, 46,55,26,59,40,36,15,53, 34,51,20,43,31,22,10,45,
+       25,39,14,33,19,30, 9,24, 13,18, 8,12, 7, 6, 5,63 };
+    return index[(UV)(mask * UVCONST(0x03F79D71B4CB0A89)) >> 58];
+   #else
+    static const unsigned char index[32] = {
+        0, 9, 1,10,13,21, 2,29, 11,14,16,18,22,25, 3,30,
+        8,12,20,28,15,17,24, 7, 19,27,23, 6,26, 5, 4,31 };
+    return index[(UV)(mask * UVCONST(0x07C4ACDD)) >> 27];
+   #endif
  }
- static const unsigned char _lead_debruijn32[32] = {
-      0, 9, 1, 10, 13, 21, 2, 29, 11, 14, 16, 18, 22, 25, 3, 30,
-      8, 12, 20, 28, 15, 17, 24, 7, 19, 27, 23, 6, 26, 5, 4, 31 };
+ static MAYBE_UNUSED int ctz(UV n) {
+   return n ? _debruijn_index(n ^ (n-1)) : BITS_PER_WORD;
+ }
  static MAYBE_UNUSED int log2floor(UV n) {
-   if (n == 0) return 0;
    n |= n >> 1;   n |= n >> 2;   n |= n >> 4;   n |= n >> 8;   n |= n >> 16;
-   return _lead_debruijn32[(n * UVCONST(0x07C4ACDD)) >> 27];
+   #if BITS_PER_WORD == 64
+    n |= n >> 32;
+   #endif
+   return _debruijn_index(n | 1);
  }
 #endif
 
