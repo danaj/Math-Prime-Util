@@ -7091,6 +7091,10 @@ a C<floor(bits/2)>-bit prime and a C<ceil(bits/2)>-bit prime.
 Clearly if bits is even then the two factors are the same size.
 If odd, then the sizes will differ by one bit.
 
+Each eligible product is equally likely, including prime squares.  For
+example, C<random_semiprime(6)> returns C<35> or C<49>, each with
+probability C<1/2>.
+
 =head2 random_unrestricted_semiprime
 
 Takes a positive integer number of bits C<bits>, returns a

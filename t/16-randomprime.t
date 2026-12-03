@@ -220,6 +220,7 @@ subtest 'semiprimes', sub {
   ok(!eval { random_semiprime(3); }, "random_semiprime(3)");
   ok(!eval { random_unrestricted_semiprime(2); }, "random_unrestricted_semiprime(2)");
   is(random_semiprime(4),9,"random_semiprime(4) = 9");
+  is(random_semiprime(5),21,"random_semiprime(5) = 21");
   $n = random_unrestricted_semiprime(3);
   ok($n ==4 || $n == 6, "random_unrestricted_semiprime(3) is 4 or 6");
   for my $bits (4 .. 10) {
@@ -232,6 +233,46 @@ subtest 'semiprimes', sub {
   ok( 1+logint($n,2) == 81, "random_semiprime(81) is 81 bits");
   $n = random_unrestricted_semiprime(81);
   ok( 1+logint($n,2) == 81, "random_unrestricted_semiprime(81) is 81 bits");
+
+  # Cover all the native tables and the first even width above them.
+  # A fixed seed and broad bounds distinguish product and ordered-pair weights.
+  my @balanced = ([35,49], [65,77,91], [143,169], [299,319,341,377,403],
+                  [527,529,551,589,667,713,841,899,961]);
+  Math::Prime::Util::srand(401);
+  for my $bits (6 .. 10) {
+    my $products = $balanced[$bits-6];
+    my %count;
+    $count{random_semiprime($bits)}++ for 1 .. 256 * @$products;
+    is_deeply([sort {$a <=> $b} keys %count], $products, "eligible $bits-bit products");
+    my @skewed = grep { abs(($count{$_} || 0) - 256) > 64 } @$products;
+    is_deeply(\@skewed, [], "uniform frequencies for $bits-bit products") or diag explain \%count;
+  }
+
+  {
+    no warnings qw(redefine once);
+    my $limit = powint(2,$maxbits);
+    my $mid = mulint(2,$limit);
+    my $upper = mulint(4,$limit);
+    my $phi = sub1int($mid);
+    my $qhi = sub1int($upper);
+    my $sentinel = Math::Prime::Util::prev_prime($limit);
+    my $p = Math::Prime::Util::prev_prime($mid);
+    my $q = Math::Prime::Util::prev_prime($upper);
+    my @draws = (
+      [$limit, $phi, $p], [$sentinel, $phi, $sentinel],
+      [$limit, $phi, $p], [$sentinel, $phi, $p],
+      [$limit, $phi, $p], [$mid, $qhi, $q],
+    );
+    local *Math::Prime::Util::random_prime = sub {
+      my ($lo, $hi, $prime) = @{shift(@draws) || die "Unexpected balanced factor draw"};
+      is_deeply([map { "$_" } @_], ["$lo", "$hi"], 'balanced factor interval');
+      return $prime;
+    };
+    my $bits = 2*($maxbits+1);
+    is(random_semiprime($bits), mulint($p,$p), 'extra prime selects a bigint square');
+    is(random_semiprime($bits), mulint($p,$p), 'two ordinary primes select the same square');
+    is(random_semiprime($bits+1), mulint($p,$q), 'odd width uses both exact bigint prime ranges');
+  }
 
   {
     no warnings qw(redefine once);

@@ -14041,15 +14041,22 @@ sub random_semiprime {
   my($b) = @_;
   validate_integer_nonneg($b);
   croak "random_semiprime: bits must be between 4 and ",MAX_RANDOM_BITS if $b < 4 || $b > MAX_RANDOM_BITS;
+  return 9 if $b == 4;
 
-  my $n;
   my $min = Mpowint(2,$b-1);
-  my $max = Maddint($min, $min - 1);
-  my $L = $b >> 1;
-  my $N = $b - $L;
+  my $plo = Mpowint(2,($b >> 1)-1);
+  my $mid = Mlshiftint($plo);
+  my $phi = Msub1int($mid);
+  # At even widths, the prime just below plo is a second way to draw p*p,
+  # matching the two orders in which distinct factors can be drawn.
+  my ($qlo,$qhi) = ($b & 1) ? ($mid,Msub1int(Mlshiftint($mid)))
+                             : (Mprev_prime($plo),$phi);
+  my $n;
   do {
-    $n = Mmulint(random_nbit_prime($L), random_nbit_prime($N));
-  } while $n < $min || $n > $max;
+    my $p = Math::Prime::Util::random_prime($plo,$phi);
+    my $q = Math::Prime::Util::random_prime($qlo,$qhi);
+    $n = Mmulint($p, $q < $plo ? $p : $q);
+  } while $n < $min;
   $n;
 }
 

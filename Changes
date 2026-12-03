@@ -2,6 +2,12 @@ Revision history for Perl module Math::Prime::Util
 
 0.76 2026-?
 
+    [API Changes]
+
+    - random_semiprime now samples uniformly from the eligible products.
+      This increases the relative probability of prime squares at even bit
+      widths and can change the output sequence for a given seed.
+
     [ADDED]
 
     - is_higgs_prime(n)               is n a Higgs prime (exponent 2)

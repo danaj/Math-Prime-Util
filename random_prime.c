@@ -94,8 +94,8 @@ bool is_mr_random(void* ctx, UV n, UV k) {
 }
 
 UV random_semiprime(void* ctx, UV b) { /* Even split of bits */
-  static const uint16_t small_semi[] = {35,35,49,65,77,91,143,143,169,299,319,341,377,403};
-  UV min, max, n, L, N;
+  static const uint16_t small_semi[] = {35,49,65,77,91,143,169,299,319,341,377,403};
+  UV min, n, k;
 
   if (b < 4 || b > BITS_PER_WORD)
     return 0;
@@ -103,21 +103,29 @@ UV random_semiprime(void* ctx, UV b) { /* Even split of bits */
   switch (b) {
     case 4:  return 9;
     case 5:  return 21;
-    case 6:  return small_semi[  0 + urandomm32(ctx,3) ];
-    case 7:  return small_semi[  3 + urandomm32(ctx,3) ];
-    case 8:  return small_semi[  6 + urandomm32(ctx,3) ];
-    case 9:  return small_semi[  9 + urandomm32(ctx,5) ];
+    case 6:  return small_semi[  0 + urandomm32(ctx,2) ];
+    case 7:  return small_semi[  2 + urandomm32(ctx,3) ];
+    case 8:  return small_semi[  5 + urandomm32(ctx,2) ];
+    case 9:  return small_semi[  7 + urandomm32(ctx,5) ];
     default: break;
   }
 
   min = UVCONST(1) << (b-1);
-  max = min + (min-1);
-  L = b / 2;
-  N = b - L;
-
+  k = b / 2;
   do {
-    n = random_nbit_prime(ctx,L) * random_nbit_prime(ctx,N);
-  } while (n < min || n > max);
+    UV p = random_nbit_prime(ctx,k), q;
+    if (b & 1) {
+      q = random_nbit_prime(ctx,k+1);
+    } else {
+      uint32_t low = ((uint32_t)1) << (k-1), odds = low >> 1;
+      /* Distinct factors have two orders. Give p*p a second slot too. */
+      do {
+        uint32_t i = urandomm32(ctx,odds+1);
+        q = (i == odds) ? p : low + 2*i + 1;
+      } while (q != p && !is_prob_prime(q));
+    }
+    n = p*q;
+  } while (n < min);
   return n;
 }
 
