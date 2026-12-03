@@ -6874,13 +6874,8 @@ primes themselves are not evenly distributed.  For example, with
 C<random_prime(1000)>, each of 2, 3, 487, 631, and 997 has the same target
 probability of being returned.
 
-Native and GMP paths select uniformly, using rejection sampling over uniformly
+All backends select uniformly, using rejection sampling over uniformly
 selected odd candidates or, for some small fixed ranges, a random prime index.
-For ranges too large for the Pure Perl path to select an offset directly, it
-partitions the range, chooses a random partition, and then selects a random
-prime within that partition.  This consumes many fewer random bits and is much
-faster, but is only approximately uniform because the partitions need not
-contain equal numbers of primes.
 
 
 =head2 random_ndigit_prime
@@ -6889,10 +6884,8 @@ contain equal numbers of primes.
 
 Selects a random n-digit prime, where the input is an integer number of
 digits.  One of the primes within that range (e.g. 1000 - 9999 for
-4 digits) will be selected.  Native and GMP paths select uniformly, using
+4 digits) will be selected.  All backends select uniformly, using
 rejection sampling or random prime-index selection for small fixed ranges.
-When the Pure Perl path is used for very large values, the partitioning method
-described under L</random_prime> is used and is only approximately uniform.
 The number of digits must be between C<1> and C<4,294,967,295>.
 
 If the resulting prime is larger than the maximum native integer, then
@@ -6916,9 +6909,7 @@ sampling (or random prime-index selection for very small sizes) gives uniform
 results.  For larger sizes, Algorithm 1 of Fouque and Tibouchi (2011) is used:
 a random odd value supplies the lower bits, then random upper bits are selected
 until the result is prime.  This gives a distribution close to uniform while
-using fewer random bits than direct rejection sampling.  It is also more
-uniform than the Pure Perl partitioning method used by L</random_prime> for
-very large arbitrary ranges.
+using fewer random bits than direct rejection sampling.
 
 The result will be a BigInt if the number of bits is greater than the native
 bit size.  For better performance with large bit sizes, install
@@ -7107,14 +7098,14 @@ random semiprime of exactly C<bits> bits.
 The number of bits must be between C<3> and C<4,294,967,295>.
 The result has exactly two prime factors (hence semiprime).
 
-Some effort is taken to select uniformly from the universe of
-C<bits>-bit semiprimes.  This takes slightly longer than some
-methods that do not select uniformly.
+At native bit widths, the result is sampled uniformly from the eligible
+semiprimes.  At larger sizes, the distribution is approximate.
+The smaller prime is weighted using estimated prime densities and the
+size of its cofactor interval.  The prime cofactor is selected uniformly
+from that interval.
 
-Because of this distribution, semiprimes with a small prime factor are more
-common than semiprimes whose factors are both large.  For example,
-semiprimes with one factor equal to C<2> are the most common, those with
-one factor equal to C<3> are next most common, and so on.
+Semiprimes with a small prime factor such as C<2> or C<3> are common because
+small factors admit more possible cofactors.
 
 
 =head1 UTILITY FUNCTIONS

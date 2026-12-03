@@ -13866,8 +13866,26 @@ sub urandomr {
 
 ################################################################################
 
+# Select by index from the cached primes for a range ending at most 16383.
+sub _random_small_prime {
+  my($low,$high) = @_;
+  return undef if $high < 2 || $low > $high;
+  my $last = _small_prime_count($high);
+  my $before = $low <= 2 ? 0 : _small_prime_count($low-1);
+  return undef if $last <= $before;
+
+  # prime_memfree can shrink the prime list while retaining the counts.
+  _expand_prime_cache($high) if $last > $#_primes_small;
+  return $_primes_small[$before + 1 + Murandomm($last-$before)];
+}
+
 sub random_prime {
   my($low,$high) = _parse_range_args("random_prime",2,@_);
+
+  return canonicalized_integer(Math::Prime::Util::GMP::random_prime($low,$high))
+    if ($Math::Prime::Util::_GMPfunc{"random_prime"} || 0) >= 54;
+
+  return _random_small_prime($low,$high) if $high <= 16383;
 
   require Math::Prime::Util::RandomPrimes;
   return Math::Prime::Util::RandomPrimes::random_prime($low,$high);
@@ -14040,99 +14058,50 @@ sub random_unrestricted_semiprime {
   validate_integer_nonneg($b);
   croak "random_unrestricted_semiprime: bits must be between 3 and ",MAX_RANDOM_BITS if $b < 3 || $b > MAX_RANDOM_BITS;
 
-  my $n;
   my $min = Mpowint(2,$b-1);
-  my $max = Maddint($min, $min - 1);
-
   if ($b <= MPU_MAXBITS) {
+    my $n;
     do {
       $n = $min + Murandomb($b-1);
     } while !Mis_semiprime($n);
-  } else {
-    # Try to get probabilities right for small divisors
-    my %M = (
-      2 => 1.91218397452243,
-      3 => 1.33954826555021,
-      5 => 0.854756717114822,
-      7 => 0.635492301836862,
-      11 => 0.426616792046787,
-      13 => 0.368193843118344,
-      17 => 0.290512701603111,
-      19 => 0.263359264658156,
-      23 => 0.222406328935102,
-      29 => 0.181229250520242,
-      31 => 0.170874199059434,
-      37 => 0.146112155735473,
-      41 => 0.133427839963585,
-      43 => 0.127929010905662,
-      47 => 0.118254609086782,
-      53 => 0.106316418106489,
-      59 => 0.0966989675438643,
-      61 => 0.0938833658008547,
-      67 => 0.0864151823151671,
-      71 => 0.0820822953188297,
-      73 => 0.0800964416340746,
-      79 => 0.0747060914833344,
-      83 => 0.0714973706654851,
-      89 => 0.0672115468436284,
-      97 => 0.0622818892486191,
-      101 => 0.0600855891549939,
-      103 => 0.0590613570015407,
-      107 => 0.0570921135626976,
-      109 => 0.0561691667641485,
-      113 => 0.0544330141081874,
-      127 => 0.0490620204315701,
-    );
-    my ($p,$r);
-    $r = Mdrand();
-    for my $prime (2..113,127) {
-      next unless defined $M{$prime};
-      my $PR = $M{$prime} / $b  +  0.19556 / $prime;
-      if ($r <= $PR) {
-        $p = $prime;
-        last;
-      }
-      $r -= $PR;
-    }
-    if (!defined $p) {
-      # Idea from Charles Greathouse IV, 2010.  The distribution is right
-      # at the high level (small primes weighted more and not far off what
-      # we get with the uniform selection), but there is a noticeable skew
-      # toward primes with a large gap after them.  For instance 3 ends up
-      # being weighted as much as 2, and 7 more than 5.
-      #
-      # Since we handled small divisors earlier, this is less bothersome.
-      my $M = 0.26149721284764278375542683860869585905;
-      my $weight = $M + log($b * log(2)/2);
-      my $minr = log(log(131));
-      do {
-        $r  = Mdrand($weight) - $M;
-      } while $r < $minr;
-      my $a;
-      if ($r <= 3.54) {
-        # result under 10^15, can do directly
-        $a = int( exp(exp($r)) + 0.5 );
-      } elsif ($Math::Prime::Util::_GMPfunc{"expreal"}) {
-        # Use our fast arbitrary precision expreal.
-        my $digits = $r < 4.45 ? 40 : int(exp($r)/2.2 + 2);  # overestimate
-        my $re = Math::Prime::Util::GMP::expreal($r,$digits);
-        $a = Math::Prime::Util::GMP::expreal($re,$digits);
-        $a = Mtoint($a);  #_upgrade_to_float($a)->as_int;
-      } else {
-        # exp(x)=exp(x/n)^n
-        # We could use Math::BigFloat but it's sooooooooooo slow.
-        my $re = exp($r);
-        my $redd = 1+int($re/34.5);
-        $a = Mpowint(int(exp($re/$redd)+0.5), $redd);
-      }
-      $p = $a < 2 ? 2 : Mprev_prime($a+1);
-    }
-    my $ranmin = Mcdivint($min, $p);
-    my $ranmax = Mdivint($max, $p);
-    my $q = random_prime($ranmin, $ranmax);
-    $n = Mmulint($p,$q);
+    return $n;
   }
-  $n;
+
+  my $max = Msub1int(Mlshiftint($min));
+  my $kmax = ($b-1) >> 1;
+  my $nbands = 1 + Mlogint($kmax,2);
+
+  while (1) {
+    # Choose the exponent k of the smaller prime with weight 1/(k*(b-k)).
+    # A uniform draw in a power-of-two range of k values supplies most of
+    # the 1/k weighting. Rejection supplies the rest and the cofactor weight.
+    my $kmin = 1 << Murandomm($nbands);
+    my $k = $kmin + Murandomm($kmin);
+    next if $k > $kmax;
+    next if Murandomm(Mmulint($k,$b-$k)) >= Mmulint($kmin,$b-$kmax);
+
+    my $pmin = Mlshiftint(1,$k);
+    my $pmax = Msub1int(Mlshiftint($pmin));
+    # Correct the estimated prime density 1/(k*log(2)) in the small bands.
+    if ($k <= 8) {
+      my $density = Mprime_count($pmin,$pmax) / $pmin;
+      next if Mdrand() >= $density * $k * log(2);
+    }
+    my $p = Math::Prime::Util::random_prime($pmin,$pmax);
+    my $qmax = Mdivint($max,$p);
+    next if $qmax < $p;
+    my $qmin = Mcdivint($min,$p);
+    $qmin = $p if $qmin < $p;
+    $qmin = Madd1int($qmin) unless Mis_odd($qmin);
+
+    # There are at most 2**(b-k-2) odd cofactors in this band. Weight p by
+    # the actual interval of odd candidates, including the q >= p constraint.
+    my $qcount = Madd1int(Mrshiftint(Msubint($qmax,$qmin)));
+    next if Murandomb($b-$k-2) >= $qcount;
+
+    my $q = Math::Prime::Util::random_prime($qmin,$qmax);
+    return Mmulint($p,$q) if defined $q;
+  }
 }
 
 sub random_factored_integer {

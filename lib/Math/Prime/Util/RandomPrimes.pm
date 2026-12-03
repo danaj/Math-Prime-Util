@@ -30,12 +30,10 @@ BEGIN {
   use constant MPU_MAXBITS     => (~0 == 4294967295) ? 32 : 64;
   use constant MPU_64BIT       => MPU_MAXBITS == 64;
   use constant MPU_32BIT       => MPU_MAXBITS == 32;
-  use constant MPU_MAXPARAM    => MPU_32BIT ? 4294967295 : 18446744073709551615;
   use constant MPU_MAXDIGITS   => MPU_32BIT ?         10 : 20;
   use constant MPU_USE_XS      => prime_get_config->{'xs'};
   use constant MPU_USE_GMP     => prime_get_config->{'gmp'};
 
-  *_bigint_to_int = \&Math::Prime::Util::_bigint_to_int;
   *tobigint = \&Math::Prime::Util::_to_bigint;
   *maybetobigint = \&Math::Prime::Util::_to_bigint_if_needed;
 }
@@ -100,14 +98,11 @@ sub _make_big_gcds {
 #       more likely than others).  On the contrary however, nobody has a way
 #       to exploit this, and it's not-uncommon to see used.
 #
-# We use:
-#   TRIVIAL range within native integer size (2^32 or 2^64)
-#   FTA1    random_nbit_prime with 65+ bits
-#   INVA1   other ranges with 65+ bit range
-# where
-#   TRIVIAL = monte-carlo method or equivalent, perfect uniformity.
-#   FTA1    = Fouque/Tibouchi A1, very close to uniform
-#   INVA1   = inverted FTA1, less uniform but works with arbitrary ranges
+# random_prime and random_ndigit_prime sample uniformly by rejection over
+# the full range or by selecting a prime index in some small ranges.
+# random_nbit_prime uses the same methods up to the native integer width.
+# For larger bit sizes it uses Fouque and Tibouchi's Algorithm 1, which
+# gives a distribution close to uniform.
 #
 # The random_maurer_prime function uses Maurer's FastPrime algorithm.
 #
@@ -158,20 +153,14 @@ sub _make_big_gcds {
 #   perl -Iblib/lib -Iblib/arch -MMath::Prime::Util=:all -E 'my %freq; $n=1000000; $freq{random_nbit_prime(6)}++ for (1..$n); printf("%4d %6.3f%%\n", $_, 100.0*$freq{$_}/$n) for sort {$a<=>$b} keys %freq;'
 #   perl -Iblib/lib -Iblib/arch -MMath::Prime::Util=:all -E 'my %freq; $n=1000000; $freq{random_prime(1260437,1260733)}++ for (1..$n); printf("%4d %6.3f%%\n", $_, 100.0*$freq{$_}/$n) for sort {$a<=>$b} keys %freq;'
 
-# Sub to call with low and high already primes and verified range.
+# Select a prime in a verified range with odd endpoints (or low = 2).
 my $_random_prime = sub {
     my($low,$high) = @_;
-    my $prime;
 
-    #{ my $bsize = 100; my @bins; my $counts = 10000000;
-    #  for my $c (1..$counts) { $bins[ $_IRANDF->($bsize-1) ]++; }
-    #  for my $b (0..$bsize) {printf("%4d %8.5f%%\n", $b, $bins[$b]/$counts);} }
+    return Math::Prime::Util::PP::_random_small_prime($low,$high)
+      if !MPU_USE_XS && $high <= 16383;
 
-    # low and high are both odds, and low < high.
-
-    # This is fast for small values, low memory, perfectly uniform, and
-    # consumes the minimum amount of randomness needed.  But it isn't feasible
-    # with large values.  Also note that low must be a prime.
+    # With small prime endpoints, a uniform prime index uses less randomness.
     if ($high <= 262144 && MPU_USE_XS) {
       my $li     = prime_count(2, $low);
       my $irange = prime_count($low, $high);
@@ -179,173 +168,53 @@ my $_random_prime = sub {
       return nth_prime($li + $rand);
     }
 
-    $low-- if $low == 2;  # Low of 2 becomes 1 for our program.
-    $low = tobigint($low) if ref($high);
-    confess "Invalid _random_prime parameters: $low, $high" if ($low % 2) == 0 || ($high % 2) == 0;
+    $low-- if $low == 2;  # Represent 2 by the candidate 1.
+    my $native = !ref($low) && !ref($high);
+    confess "Invalid _random_prime parameters: $low, $high"
+      unless $native ? ($low % 2) && ($high % 2) : is_odd($low) && is_odd($high);
 
-    # We're going to look at the odd numbers only.
-    my $oddrange = (($high - $low) >> 1) + 1;
+    my $prime_test = !MPU_USE_XS && $Math::Prime::Util::_GMPfunc{"is_prime"}
+                   ? \&Math::Prime::Util::GMP::is_prime : \&is_prob_prime;
+    my $loop_limit = 2_000_000;
 
-    # If $low is large (e.g. >10 digits) and $range is small (say ~10k), it
-    # would be fastest to call primes in the range and randomly pick one.  I'm
-    # not implementing it now because it seems like a rare case.
-
-    # If the range is reasonably small, generate using simple Monte Carlo
-    # method (aka the 'trivial' method).  Completely uniform.
-    if ($oddrange < MPU_MAXPARAM) {
-      my $loop_limit = 2000 * 1000;  # To protect against broken rand
-      if ($low > 11) {
-        while ($loop_limit-- > 0) {
-          $prime = $low + 2 * urandomm($oddrange);
-          next if !($prime % 3) || !($prime % 5) || !($prime % 7) || !($prime % 11);
-          return $prime if is_prob_prime($prime);
-        }
-      } else {
-        while ($loop_limit-- > 0) {
-          $prime = $low + 2 * urandomm($oddrange);
-          next if $prime > 11 && (!($prime % 3) || !($prime % 5) || !($prime % 7) || !($prime % 11));
-          return 2 if $prime == 1;  # Remember the special case for 2.
-          return $prime if is_prob_prime($prime);
-        }
-      }
-      croak "Random function broken?";
-    }
-
-    # We have an ocean of range, and a teaspoon to hold randomness.
-
-    # Since we have an arbitrary range and not a power of two, I don't see how
-    # Fouque's algorithm A1 could be used (where we generate lower bits and
-    # generate random sets of upper).  Similarly trying to simply generate
-    # upper bits is full of ways to trip up and get non-uniform results.
-    #
-    # What I'm doing here is:
-    #
-    #   1) divide the range into semi-evenly sized partitions, where each part
-    #      is as close to $rand_max_val as we can.
-    #   2) randomly select one of the partitions.
-    #   3) iterate choosing random values within the partition.
-    #
-    # The downside is that we're skewing a _lot_ farther from uniformity than
-    # we'd like.  Imagine we started at 0 with 1e18 partitions of size 100k
-    # each.
-    # Probability of '5' being returned =
-    #   1.04e-22 = 1e-18 (chose first partition) * 1/9592 (chose '5')
-    # Probability of '100003' being returned =
-    #   1.19e-22 = 1e-18 (chose second partition) * 1/8392 (chose '100003')
-    # Probability of '99999999999999999999977' being returned =
-    #   5.20e-22 = 1e-18 (chose last partition)  *  1/1922 (chose '99...77')
-    # So the primes in the last partition will show up 5x more often.
-    # The partitions are selected uniformly, and the primes within are selected
-    # uniformly, but the number of primes in each bucket is _not_ uniform.
-    # Their individual probability of being selected is the probability of the
-    # partition (uniform) times the probability of being selected inside the
-    # partition (uniform with respect to all other primes in the same
-    # partition, but each partition is different and skewed).
-    #
-    # Partitions are typically much larger than 100k, but with a huge range
-    # we still see this (e.g. ~3x from 0-10^30, ~10x from 0-10^100).
-    #
-    # When selecting n-bit or n-digit primes, this effect is MUCH smaller, as
-    # the skew becomes approx lg(2^n) / lg(2^(n-1)) which is pretty close to 1.
-    #
-    #
-    # Another idea I'd like to try sometime is:
-    #  pclo = prime_count_lower(low);
-    #  pchi = prime_count_upper(high);
-    #  do {
-    #    $nth = random selection between pclo and pchi
-    #    $prguess = nth_prime_approx($nth);
-    #  } while ($prguess >= low) && ($prguess <= high);
-    #  monte carlo select a prime in $prguess-2**24 to $prguess+2**24
-    # which accounts for the prime distribution.
-
-    my($binsize, $nparts);
-    my $rand_part_size = 1 << (MPU_64BIT ? 32 : 31);
-    if (ref($oddrange)) {
-      my $nbins = cdivint($oddrange, $rand_part_size);
-      $binsize = cdivint($oddrange, $nbins);
-      $nparts = divint($oddrange, $binsize);
-      $low = tobigint($low) unless ref($low);
-    } else {
-      my $nbins = int($oddrange / $rand_part_size);
-      $nbins++ if $nbins * $rand_part_size != $oddrange;
-      $binsize = int($oddrange / $nbins);
-      $binsize++ if $binsize * $nbins != $oddrange;
-      $nparts = int($oddrange/$binsize);
-    }
-    $nparts-- if ($nparts * $binsize) == $oddrange;
-
-    my $rpart = urandomm($nparts+1);
-
-    my $primelow = addint($low,vecprod(2,$binsize,$rpart));
-    my $partsize = ($rpart < $nparts) ? $binsize
-                                      : $oddrange - ($nparts * $binsize);
-    $partsize = _bigint_to_int($partsize) if ref($partsize);
-    #warn "range $oddrange  = $nparts * $binsize + ", $oddrange - ($nparts * $binsize), "\n";
-    #warn "  chose part $rpart size $partsize\n";
-    #warn "  primelow is $low + 2 * $binsize * $rpart = $primelow\n";
-    #die "Result could be too large" if ($primelow + 2*($partsize-1)) > $high;
-
-    # Generate random numbers in the interval until one is prime.
-    my $loop_limit = 2000 * 1000;  # To protect against broken rand
-
-    # Simply things for non-bigints.
-    if (!ref($low)) {
+    # Both the doubled offset and the candidate are bounded by high.
+    if ($native) {
+      my $oddrange = (($high-$low) >> 1) + 1;
       while ($loop_limit-- > 0) {
-        my $rand = urandomm($partsize);
-        $prime = $primelow + $rand + $rand;
-        croak "random prime failure, $prime > $high" if $prime > $high;
-        if ($prime <= 23) {
-          $prime = 2 if $prime == 1;  # special case for low = 2
-          next unless (0,0,1,1,0,1,0,1,0,0,0,1,0,1,0,0,0,1,0,1,0,0,0,1)[$prime];
-          return $prime;
-        }
-        next if !($prime % 3) || !($prime % 5) || !($prime % 7) || !($prime % 11);
-        # It looks promising.  Check it.
-        next unless is_prob_prime($prime);
-        return $prime;
+        my $prime = $low + 2*urandomm($oddrange);
+        return 2 if $prime == 1;
+        next if $prime > 13 &&
+                (!($prime % 3) || !($prime % 5) || !($prime % 7) || !($prime % 11) || !($prime % 13));
+        return $prime if $prime_test->($prime);
       }
       croak "Random function broken?";
     }
 
-    # By checking a wheel 30 mod, we can skip anything that would be a multiple
-    # of 2, 3, or 5, without even having to create the bigint prime.
-    my @w30 = (1,0,5,4,3,2,1,0,3,2,1,0,1,0,3,2,1,0,1,0,3,2,1,0,5,4,3,2,1,0);
-    my $primelow30 = modint($primelow, 30);
+    # Sample over the whole interval. Cache the bit width for bigint draws.
+    my $oddrange = add1int(rshiftint(subint($high,$low)));
+    my $offset_bits = ref($oddrange) ? 1 + logint(sub1int($oddrange),2) : 0;
 
-    # Big GCD's are hugely fast with GMP or Pari, but super slow with Calc.
-    _make_big_gcds() if $_big_gcd_use < 0;
-
+    # Screen candidates above 13 using one remainder of the offset. The
+    # individual divisibility tests then operate on a native integer.
+    my $trial_product = 3*5*7*11*13;
+    my $low_mod = modint($low,$trial_product);
+    my $sieve_start = $low > 13 ? 0 : 1 + ((13-$low) >> 1);
     while ($loop_limit-- > 0) {
-      my $rand = urandomm($partsize);
-      # Check wheel-30 mod
-      my $rand30 = $rand % 30;
-      next if $w30[($primelow30 + 2*$rand30) % 30]
-              && ($rand > 3 || $primelow > 5);
-      # Construct prime
-      $prime = $primelow + $rand + $rand;
-      croak "random prime failure, $prime > $high" if $prime > $high;
-      if ($prime <= 23) {
-        $prime = 2 if $prime == 1;  # special case for low = 2
-        next unless (0,0,1,1,0,1,0,1,0,0,0,1,0,1,0,0,0,1,0,1,0,0,0,1)[$prime];
-        return $prime;
+      my $offset;
+      if ($offset_bits) {
+        do { $offset = urandomb($offset_bits); } while $offset >= $oddrange;
+      } else {
+        $offset = urandomm($oddrange);
       }
-      # With GMP, the fastest thing to do is check primality.
-      if (MPU_USE_GMP) {
-        next unless Math::Prime::Util::GMP::is_prime($prime);
-        return $prime;
+      if ($offset >= $sieve_start) {
+        my $offset_mod = MPU_USE_XS ? modint($offset,$trial_product)
+                                   : int("" . ($offset % $trial_product));
+        my $r = $low_mod + 2*$offset_mod;
+        next if !($r % 3) || !($r % 5) || !($r % 7) || !($r % 11) || !($r % 13);
       }
-      # No MPU:GMP, so primality checking is slow.  Skip some composites here.
-      next unless gcd($prime,7436429) == 1;
-      if ($_big_gcd_use && $prime > $_big_gcd_top) {
-        next unless gcd($prime, $_big_gcd[0]) == 1;
-        next unless gcd($prime, $_big_gcd[1]) == 1;
-        next unless gcd($prime, $_big_gcd[2]) == 1;
-        next unless gcd($prime, $_big_gcd[3]) == 1;
-      }
-      # It looks promising.  Check it.
-      next unless is_prob_prime($prime);
-      return $prime;
+      my $prime = muladdint(2,$offset,$low);
+      return 2 if $prime == 1;
+      return $prime if $prime_test->($prime);
     }
     croak "Random function broken?";
 };

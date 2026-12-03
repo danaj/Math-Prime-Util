@@ -14,6 +14,8 @@ use Math::Prime::Util qw/random_prime random_ndigit_prime random_nbit_prime
                          miller_rabin_random
                          factor is_prime is_semiprime is_smooth logint
                          is_safe_prime
+                         addint subint sub1int powint mulint muladdint
+                         next_prime
                          prime_set_config/;
 
 my $usexs = Math::Prime::Util::prime_get_config->{'xs'};
@@ -30,6 +32,7 @@ my $maxbits = $use64 ? 64 : 32;
 
 plan tests =>   1  # expected failures
               + 1  # random_prime(lo,hi)
+              + 1  # Perl random_prime across native integer boundaries
               + 1  # random_prime(hi)
               + 1  # random_ndigit_prime
               + 1  # random_nbit_prime
@@ -104,6 +107,52 @@ subtest 'random_prime(lo,hi)', sub {
     my($lo,$hi,$lores,$hires) = @$rdata;
     my $got = random_prime($lo,$hi);
     ok($got >= $lores && $got <= $hires && is_prime($got), "($lo,$hi) => $got in [$lores,$hires]");
+  }
+};
+
+subtest 'Perl random_prime across native integer boundaries', sub {
+  require Math::Prime::Util::RandomPrimes;
+  no warnings qw(redefine once);
+
+  {
+    my $hi = next_prime(powint(2,$maxbits));
+    my $native_hi = Math::Prime::Util::prime_get_config()->{'maxprime'};
+    my @offsets = (6, undef, undef);
+    local *Math::Prime::Util::RandomPrimes::urandomm = sub {
+      die "Unexpected prime candidate retry" unless @offsets;
+      my $offset = shift @offsets;
+      return defined $offset ? $offset : sub1int($_[0]);
+    };
+    is(Math::Prime::Util::RandomPrimes::random_prime(2,$hi), 13,
+       'the small divisors themselves remain eligible primes');
+    is(Math::Prime::Util::RandomPrimes::random_prime(2,$native_hi), $native_hi,
+       'the native loop can select the largest native prime');
+    is(Math::Prime::Util::RandomPrimes::random_prime(2,$hi), $hi,
+       'doubling the offset across the native limit preserves the upper endpoint');
+  }
+
+  {
+    my $count = addint(powint(2,128),2);
+    my $hi = muladdint(2,sub1int($count),23);
+    # The highest two odd candidates are divisible by 3 and 5, respectively.
+    my @offsets = ($count, sub1int($count), subint($count,2), 0);
+    local *Math::Prime::Util::RandomPrimes::urandomb = sub {
+      is($_[0], 129, 'each retry draws enough bits to sample the full interval');
+      die "Expected to select the lower endpoint after three rejections" unless @offsets;
+      return shift @offsets;
+    };
+    is(Math::Prime::Util::RandomPrimes::random_prime(23,$hi), 23,
+       'rejecting the high composites still allows a prime at the low endpoint');
+  }
+
+  {
+    require Math::Prime::Util::PP;
+    local *Math::Prime::Util::PP::Murandomm = sub { sub1int($_[0]) };
+    is(Math::Prime::Util::PP::_random_small_prime(1000,9999), 9973,
+       'the small-range index can select the largest four-digit prime');
+    Math::Prime::Util::PP::prime_memfree();
+    is(Math::Prime::Util::PP::_random_small_prime(1000,9999), 9973,
+       'the small-range index rebuilds the prime list after prime_memfree');
   }
 };
 
@@ -183,6 +232,23 @@ subtest 'semiprimes', sub {
   ok( 1+logint($n,2) == 81, "random_semiprime(81) is 81 bits");
   $n = random_unrestricted_semiprime(81);
   ok( 1+logint($n,2) == 81, "random_unrestricted_semiprime(81) is 81 bits");
+
+  {
+    no warnings qw(redefine once);
+    my $p = addint("255211775190703847597530955573826158579",0);
+    my @draws = (6, 63, 0);  # Select and accept k = 127.
+    local *Math::Prime::Util::PP::Murandomm = sub {
+      die "Unexpected draw while selecting the factor band" unless @draws;
+      return shift @draws;
+    };
+    local *Math::Prime::Util::PP::Murandomb = sub { 0 };
+    local *Math::Prime::Util::random_prime = sub {
+      die "Prime outside requested factor interval" if $p < $_[0] || $p > $_[1];
+      return $p;
+    };
+    is(random_unrestricted_semiprime(256), mulint($p,$p),
+       'unrestricted sampling can select a square near the top of the factor range');
+  }
 };
 
 
