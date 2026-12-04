@@ -6,7 +6,9 @@ Revision history for Perl module Math::Prime::Util
 
     - random_semiprime now samples uniformly from the eligible products.
       This increases the relative probability of prime squares at even bit
-      widths and can change the output sequence for a given seed.
+      widths.  At odd widths, both factors can have ceil(bits/2) bits, as in
+      37 * 41 = 1517 at 11 bits.  The output sequence for a given seed can
+      change.
 
     [ADDED]
 

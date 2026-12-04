@@ -220,7 +220,6 @@ subtest 'semiprimes', sub {
   ok(!eval { random_semiprime(3); }, "random_semiprime(3)");
   ok(!eval { random_unrestricted_semiprime(2); }, "random_unrestricted_semiprime(2)");
   is(random_semiprime(4),9,"random_semiprime(4) = 9");
-  is(random_semiprime(5),21,"random_semiprime(5) = 21");
   $n = random_unrestricted_semiprime(3);
   ok($n ==4 || $n == 6, "random_unrestricted_semiprime(3) is 4 or 6");
   for my $bits (4 .. 10) {
@@ -229,18 +228,29 @@ subtest 'semiprimes', sub {
   }
   $n = random_semiprime(26);
   ok($n >= 33554432 && $n < 67108864 && scalar(factor($n)) == 2, "random_semiprime(26) is a 26-bit semiprime");
+  for my $bits ($maxbits-1, $maxbits+1) {
+    ok(is_nbit(random_semiprime($bits),$bits), "random_semiprime($bits) has the requested width");
+  }
   $n = random_semiprime(81);
   ok( 1+logint($n,2) == 81, "random_semiprime(81) is 81 bits");
   $n = random_unrestricted_semiprime(81);
   ok( 1+logint($n,2) == 81, "random_unrestricted_semiprime(81) is 81 bits");
 
-  # Cover all the native tables and the first even width above them.
+  # Cover the native tables and the first even and odd widths above them.
   # A fixed seed and broad bounds distinguish product and ordered-pair weights.
-  my @balanced = ([35,49], [65,77,91], [143,169], [299,319,341,377,403],
-                  [527,529,551,589,667,713,841,899,961]);
+  my @balanced = (
+    [21,25],
+    [35,49],
+    [65,77,91,121],
+    [143,169],
+    [289,299,319,323,341,361,377,391,403,437,493],
+    [527,529,551,589,667,713,841,899,961],
+    [1037,1073,1081,1121,1147,1159,1189,1219,1247,1271,1333,1357,1363,1369,1403,
+     1457,1517,1537,1591,1643,1681,1711,1739,1763,1769,1829,1849,1891,1927,1961,2021],
+  );
   Math::Prime::Util::srand(401);
-  for my $bits (6 .. 10) {
-    my $products = $balanced[$bits-6];
+  for my $bits (5 .. 11) {
+    my $products = $balanced[$bits-5];
     my %count;
     $count{random_semiprime($bits)}++ for 1 .. 256 * @$products;
     is_deeply([sort {$a <=> $b} keys %count], $products, "eligible $bits-bit products");
@@ -253,15 +263,21 @@ subtest 'semiprimes', sub {
     my $limit = powint(2,$maxbits);
     my $mid = mulint(2,$limit);
     my $upper = mulint(4,$limit);
-    my $phi = sub1int($mid);
-    my $qhi = sub1int($upper);
+    my $even_hi = sub1int($mid);
+    my $odd_hi = sub1int($upper);
     my $sentinel = Math::Prime::Util::prev_prime($limit);
     my $p = Math::Prime::Util::prev_prime($mid);
     my $q = Math::Prime::Util::prev_prime($upper);
+    my $r = next_prime($mid);
+    my $s = next_prime($r);
     my @draws = (
-      [$limit, $phi, $p], [$sentinel, $phi, $sentinel],
-      [$limit, $phi, $p], [$sentinel, $phi, $p],
-      [$limit, $phi, $p], [$mid, $qhi, $q],
+      [$limit, $even_hi, $p], [$sentinel, $even_hi, $sentinel],
+      [$limit, $even_hi, $p], [$sentinel, $even_hi, $p],
+      [$limit, $odd_hi, $p], [$sentinel, $odd_hi, $p],  # Too short.
+      [$limit, $odd_hi, $q], [$sentinel, $odd_hi, $q],  # Too long.
+      [$limit, $odd_hi, $r], [$sentinel, $odd_hi, $s],
+      [$limit, $odd_hi, $p], [$sentinel, $odd_hi, $q],
+      [$limit, $odd_hi, $r], [$sentinel, $odd_hi, $sentinel],
     );
     local *Math::Prime::Util::random_prime = sub {
       my ($lo, $hi, $prime) = @{shift(@draws) || die "Unexpected balanced factor draw"};
@@ -271,7 +287,10 @@ subtest 'semiprimes', sub {
     my $bits = 2*($maxbits+1);
     is(random_semiprime($bits), mulint($p,$p), 'extra prime selects a bigint square');
     is(random_semiprime($bits), mulint($p,$p), 'two ordinary primes select the same square');
-    is(random_semiprime($bits+1), mulint($p,$q), 'odd width uses both exact bigint prime ranges');
+    is(random_semiprime($bits+1), mulint($r,$s),
+       'odd width accepts two longer factors after rejecting out-of-range products');
+    is(random_semiprime($bits+1), mulint($p,$q), 'odd width accepts mixed factor widths');
+    is(random_semiprime($bits+1), mulint($r,$r), 'odd width extra prime selects a bigint square');
   }
 
   {

@@ -29,8 +29,8 @@ BEGIN {
 
 my(%TINY_STAGE1_PLAN, %TINY_STAGE2_PLAN);
 Math::Prime::Util::PP::_register_free_sub(sub {
-  %TINY_STAGE1_PLAN = ();
-  %TINY_STAGE2_PLAN = ();
+  undef %TINY_STAGE1_PLAN;
+  undef %TINY_STAGE2_PLAN;
 }) if defined &Math::Prime::Util::PP::_register_free_sub;
 
 my @TINY_ECM_SIGMAS = (

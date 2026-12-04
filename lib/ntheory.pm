@@ -206,7 +206,7 @@ Tags:
   random_shawe_taylor_prime(n)        random n-bit prime with S-T alg.
   random_shawe_taylor_prime_with_cert(n) as above including certificate
   random_unrestricted_semiprime(n)    random n-bit semiprime
-  random_semiprime(n)                 as above with equal size factors
+  random_semiprime(n)                 as above with balanced factors
 
 =head2 LISTS
 

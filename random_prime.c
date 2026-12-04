@@ -93,39 +93,52 @@ bool is_mr_random(void* ctx, UV n, UV k) {
   return 1;
 }
 
-UV random_semiprime(void* ctx, UV b) { /* Even split of bits */
-  static const uint16_t small_semi[] = {35,49,65,77,91,143,169,299,319,341,377,403};
-  UV min, n, k;
+UV random_semiprime(void* ctx, UV b) {
+  static const uint16_t small_semi[] = {
+    35,49,                                          /* 6 bits */
+    65,77,91,121,                                   /* 7 bits */
+    143,169,                                        /* 8 bits */
+    289,299,319,323,341,361,377,391,403,437,493     /* 9 bits */
+  };
+  UV min, max, n, k;
+  uint32_t low, odds;
+  bool odd = b & 1;
 
   if (b < 4 || b > BITS_PER_WORD)
     return 0;
 
   switch (b) {
     case 4:  return 9;
-    case 5:  return 21;
+    case 5:  return urandomb(ctx,1) ? 25 : 21;
     case 6:  return small_semi[  0 + urandomm32(ctx,2) ];
-    case 7:  return small_semi[  2 + urandomm32(ctx,3) ];
-    case 8:  return small_semi[  5 + urandomm32(ctx,2) ];
-    case 9:  return small_semi[  7 + urandomm32(ctx,5) ];
+    case 7:  return small_semi[  2 + urandomm32(ctx,4) ];
+    case 8:  return small_semi[  6 + urandomm32(ctx,2) ];
+    case 9:  return small_semi[  8 + urandomm32(ctx,11) ];
     default: break;
   }
 
   min = UVCONST(1) << (b-1);
+  max = min + (min-1);
   k = b / 2;
+  low = ((uint32_t)1) << (k-1);
+  /* Odd product widths admit factors in [low,4*low). */
+  odds = (low >> 1) * (odd ? 3 : 1);
   do {
-    UV p = random_nbit_prime(ctx,k), q;
-    if (b & 1) {
-      q = random_nbit_prime(ctx,k+1);
-    } else {
-      uint32_t low = ((uint32_t)1) << (k-1), odds = low >> 1;
-      /* Distinct factors have two orders. Give p*p a second slot too. */
+    UV p, q;
+    if (odd) {
       do {
-        uint32_t i = urandomm32(ctx,odds+1);
-        q = (i == odds) ? p : low + 2*i + 1;
-      } while (q != p && !is_prob_prime(q));
+        p = low + 2 * urandomm32(ctx,odds) + 1;
+      } while (!is_prob_prime(p));
+    } else {
+      p = random_nbit_prime(ctx,k);
     }
+    /* Distinct factors have two orders. Give p*p a second slot too. */
+    do {
+      uint32_t i = urandomm32(ctx,odds+1);
+      q = (i == odds) ? p : low + 2*i + 1;
+    } while (q != p && !is_prob_prime(q));
     n = p*q;
-  } while (n < min);
+  } while (n < min || n > max);
   return n;
 }
 

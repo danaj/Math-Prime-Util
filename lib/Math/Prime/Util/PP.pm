@@ -501,13 +501,24 @@ sub _frombytes {
 ################################################################################
 ################################################################################
 
-my($_precalc_size, @_primes_small, @_prime_count_small) = (2,undef,2);
+my $_precalc_size = 2;
+our @_primes_small = (0,2);
+my $_prime_count_small;
+sub _sieve_prime_list {
+  my($limit) = @_;
+  my $sieveref = _sieve_erat_string($limit);
+  my $primes = [0,2];
+  push @$primes, 2*pos($$sieveref)-1 while $$sieveref =~ m/0/g;
+  $primes;
+}
 {
   my $_init_precalc_size = 5003;
   _register_free_sub(sub {
+    undef $_prime_count_small;
     if ($_precalc_size > $_init_precalc_size) {
-      ($_precalc_size, @_primes_small) = (2,undef,2);
-      _expand_prime_cache($_init_precalc_size);
+      my $primes = _sieve_prime_list($_init_precalc_size);
+      # Publish the replacement array storage and its limit together.
+      ($_precalc_size, *_primes_small) = ($_init_precalc_size, $primes);
     }
   });
   _expand_prime_cache($_init_precalc_size);
@@ -554,21 +565,31 @@ sub _tiny_prime_count {
   }
   return $i-1;
 }
-sub _small_prime_count {
-  my($n) = @_;
-  return unless defined $n && !ref($n) && $n <= 16383;
-  if ($#_prime_count_small < 16383) {
-    _expand_prime_cache(16384);
-    my($pc, $pi) = (0, 1);
-    for my $i (0 .. 16383) {
-      if ($pi <= $#_primes_small && $_primes_small[$pi] == $i) {
-        $pc++;
-        $pi++;
-      }
-      $_prime_count_small[$i] = $pc;
-    }
+sub _small_prime_list {
+  my $primes = \@_primes_small;
+  if ($primes->[-1] < 16381) {  # Largest prime at or below 16383.
+    $primes = _sieve_prime_list(16384);
+    ($_precalc_size, *_primes_small) = (16384, $primes) if $_precalc_size < 16384;
   }
-  $_prime_count_small[$n];
+  $primes;
+}
+sub _small_prime_counts {
+  my $counts = $_prime_count_small;
+  return $counts if defined $counts;
+
+  my $primes = _small_prime_list();
+  my @counts;
+  my($pc, $pi) = (0, 1);
+  for my $i (0 .. 16383) {
+    if ($pi <= $#$primes && $primes->[$pi] == $i) {
+      $pc++;
+      $pi++;
+    }
+    $counts[$i] = $pc;
+  }
+  $counts = \@counts;
+  $_prime_count_small = $counts;
+  $counts;
 }
 
 sub _is_prime7 {  # n must not be divisible by 2, 3, or 5
@@ -902,8 +923,12 @@ sub primes {
   my($low,$high) = _parse_range_args("primes",2,@_);
   my $sref = [];
   return $sref if ($low > $high) || ($high < 2);
-  return [grep { $_ >= $low && $_ <= $high } @_primes_small]
-    if $high <= $_primes_small[-1];
+  {
+    # Keep this array alive if a signal handler replaces the cache during grep.
+    my $cached = \@_primes_small;
+    return [grep { $_ >= $low && $_ <= $high } @$cached]
+      if $high <= $cached->[-1];
+  }
 
   if ($Math::Prime::Util::_GMPfunc{"sieve_primes"} && $Math::Prime::Util::GMP::VERSION >= 0.34) {
     my @pr = Math::Prime::Util::GMP::sieve_primes($low, $high, 0);
@@ -4002,9 +4027,9 @@ sub prime_count {
 
   return 0 if $high < 2 || $low > $high;
   if (!ref($low) && !ref($high) && $high <= 16383) {
-    my $hpc = _small_prime_count($high);
-    return $hpc if $low <= 2;
-    return $hpc - _small_prime_count($low-1);
+    my $counts = _small_prime_counts();
+    return $counts->[$high] if $low <= 2;
+    return $counts->[$high] - $counts->[$low-1];
   }
 
   return maybetobigint(Math::Prime::Util::GMP::prime_count($low,$high))
@@ -9265,21 +9290,25 @@ sub fubini {
 }
 
 
-my @_A000792 = ();
-my @_A005245 = (0,1,2,3);
-_register_free_sub(sub { @_A000792=(); @_A005245=(0,1,2,3); });
+my $_A000792;
+my $_A005245 = [0,1,2,3];
+sub _free_integer_complexity {
+  ($_A000792, $_A005245) = (undef, [0,1,2,3]);
+}
+_register_free_sub(\&_free_integer_complexity);
 sub _expand_A005245 {  # Based on Martin N. Fuller's code from OEIS.
-  my($n) = @_;
+  my($A, $n) = @_;
 
-  if (@_A000792 < 128) {
+  my $G = $_A000792;
+  if (!defined $G) {
     my $calcg = sub { my($n,$res)=(shift,1); while ($n >= 5 || $n == 3) { $res=Mmulint($res,3); $n -= 3; } Mlshiftint($res,$n >> 1); };
-    @_A000792 = map { $calcg->($_) } 0 .. 127;
+    $G = [map { $calcg->($_) } 0 .. 127];
+    $_A000792 = $G;
   }
 
-  my $first = $#_A005245+1;
+  my $first = @$A;
   return if $first > $n;
 
-  my $A = \@_A005245;
   $A->[$_] = 127 for $first .. $n;
 
   # Calcs for first .. n based on existing data
@@ -9296,8 +9325,8 @@ sub _expand_A005245 {  # Based on Martin N. Fuller's code from OEIS.
   for my $i ($first .. $n) {
     my($t,$k) = ($A->[$i-1],1);
     $A->[$i] = $t+1 if $t+1 < $A->[$i];
-    $k++ while $k < ($t>>1) && $_A000792[$k+1]+$_A000792[$t-$k-1] >= $i;
-    for my $j (6 .. $_A000792[$k]) {  # 2-5 cannot be better than 1
+    $k++ while $k < ($t>>1) && $G->[$k+1]+$G->[$t-$k-1] >= $i;
+    for my $j (6 .. $G->[$k]) {  # 2-5 cannot be better than 1
       $A->[$i] = $A->[$j] + $A->[$i-$j] if $A->[$j]+$A->[$i-$j] < $A->[$i];
     }
     my $ij = $i;
@@ -9315,11 +9344,12 @@ sub integer_complexity {
   croak "integer_complexity: n must fit in native signed integer"
     if $n > SINTMAX;
   if ($n == 0) {  # clear the cache in addition to returning undef
-    @_A000792=(); @_A005245=(0,1,2,3);
+    _free_integer_complexity();
     return undef;
   }
-  _expand_A005245($n+1024) unless defined $_A005245[$n];
-  $_A005245[$n];
+  my $A = $_A005245;
+  _expand_A005245($A, $n+1024) unless defined $A->[$n];
+  $A->[$n];
 }
 
 
@@ -10394,6 +10424,7 @@ sub lucasvmod {
 
 my %_ppc = (3 => 8, 5 => 20, 7 => 16, 11 => 10, 13 => 28, 17 => 36, 19 => 18);
 _register_free_sub(sub {
+  undef %_ppc;
   %_ppc = (3 => 8, 5 => 20, 7 => 16, 11 => 10, 13 => 28, 17 => 36, 19 => 18);
 });
 sub _pisano_pp {
@@ -13870,13 +13901,15 @@ sub urandomr {
 sub _random_small_prime {
   my($low,$high) = @_;
   return undef if $high < 2 || $low > $high;
-  my $last = _small_prime_count($high);
-  my $before = $low <= 2 ? 0 : _small_prime_count($low-1);
+  my $counts = _small_prime_counts();
+  my $last = $counts->[$high];
+  my $before = $low <= 2 ? 0 : $counts->[$low-1];
   return undef if $last <= $before;
 
-  # prime_memfree can shrink the prime list while retaining the counts.
-  _expand_prime_cache($high) if $last > $#_primes_small;
-  return $_primes_small[$before + 1 + Murandomm($last-$before)];
+  # The prime list may have been reset since these indices were computed.
+  my $primes = \@_primes_small;
+  $primes = _small_prime_list() if $last > $#$primes;
+  return $primes->[$before + 1 + Murandomm($last-$before)];
 }
 
 sub random_prime {
@@ -14037,26 +14070,39 @@ sub random_shawe_taylor_prime {
   return $n;
 }
 
+my @_semiprime_lastpair = (-1,0);
+my @_semiprime_preds;
+_register_free_sub(sub { undef @_semiprime_preds; @_semiprime_lastpair = (-1,0); });
 sub random_semiprime {
   my($b) = @_;
   validate_integer_nonneg($b);
   croak "random_semiprime: bits must be between 4 and ",MAX_RANDOM_BITS if $b < 4 || $b > MAX_RANDOM_BITS;
   return 9 if $b == 4;
+  return Murandomm(2) ? 25 : 21 if $b == 5;
 
+  my ($k,$odd) = ($b >> 1, $b & 1);
   my $min = Mpowint(2,$b-1);
-  my $plo = Mpowint(2,($b >> 1)-1);
-  my $mid = Mlshiftint($plo);
-  my $phi = Msub1int($mid);
-  # At even widths, the prime just below plo is a second way to draw p*p,
-  # matching the two orders in which distinct factors can be drawn.
-  my ($qlo,$qhi) = ($b & 1) ? ($mid,Msub1int(Mlshiftint($mid)))
-                             : (Mprev_prime($plo),$phi);
+  my $upper = $odd ? Mlshiftint($min) : undef;
+  my $plo = Mpowint(2,$k-1);
+  my $phi = Msub1int(Mlshiftint($plo,1+$odd));
+  # The prime just below plo is a second way to draw p*p, matching the
+  # two orders for distinct factors. Cache its distance from plo.
+  my ($lastk, $gap) = @_semiprime_lastpair;
+  if ($lastk != $k) {
+    my $cachegap = $k <= 2048; # restrict the cached array size
+    unless ($cachegap && defined($gap = $_semiprime_preds[$k])) {
+      $gap = Msubint($plo, Mprev_prime($plo));
+      $_semiprime_preds[$k] = $gap if $cachegap;
+    }
+    @_semiprime_lastpair = ($k, $gap);
+  }
+  my $qlo = Msubint($plo,$gap);
   my $n;
   do {
     my $p = Math::Prime::Util::random_prime($plo,$phi);
-    my $q = Math::Prime::Util::random_prime($qlo,$qhi);
+    my $q = Math::Prime::Util::random_prime($qlo,$phi);
     $n = Mmulint($p, $q < $plo ? $p : $q);
-  } while $n < $min;
+  } while $n < $min || ($odd && $n >= $upper);
   $n;
 }
 

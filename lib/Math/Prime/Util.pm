@@ -7077,23 +7077,22 @@ chain of C<Pocklington> certificates.
 
 =head2 random_semiprime
 
-Takes a positive integer number of bits C<bits>, returns a
-random semiprime of exactly C<bits> bits.
+Takes a positive integer number of bits C<bits> and returns a
+balanced semiprime of exactly C<bits> bits.
 The number of bits must be between C<4> and C<4,294,967,295>.
 The result has exactly two prime factors (hence semiprime).
 
-The factors will be approximately equal size, which is typical
-for cryptographic use.  For example, a 64-bit semiprime of this
-type is the product of two 32-bit primes.
-
-By "approximately equal size" we mean the two factors will be
-a C<floor(bits/2)>-bit prime and a C<ceil(bits/2)>-bit prime.
-Clearly if bits is even then the two factors are the same size.
-If odd, then the sizes will differ by one bit.
+Each factor has between C<floor(bits/2)> and C<ceil(bits/2)> bits,
+inclusive.  A 64-bit result has two 32-bit factors.  An 11-bit result
+can have a 5-bit and a 6-bit factor, or two 6-bit factors as in
+C<37 * 41 = 1517>.
 
 Each eligible product is equally likely, including prime squares.  For
-example, C<random_semiprime(6)> returns C<35> or C<49>, each with
+example, C<random_semiprime(5)> returns C<21> or C<25>, each with
 probability C<1/2>.
+
+See L</random_unrestricted_semiprime> for semiprimes with arbitrary
+factor sizes.
 
 =head2 random_unrestricted_semiprime
 

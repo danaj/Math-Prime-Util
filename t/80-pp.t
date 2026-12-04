@@ -1695,11 +1695,25 @@ subtest 'Goldbach', sub {
 
 subtest 'config', sub {
   is($default_precalc, 5003, "default PP precalc = 5003");
+  my $default_primes = primes(2, $default_precalc);
   my $new_precalc = 2000 + prime_get_config->{'precalc_to'};
   prime_precalc($new_precalc);
   is(prime_get_config->{'precalc_to'}, $new_precalc, "after prime_precalc($new_precalc) = $new_precalc");
   prime_memfree();
   is(prime_get_config->{'precalc_to'}, $default_precalc, "after memfree = $default_precalc");
+  # A zero limit reads the last cached prime without extending the list.
+  is(Math::Prime::Util::PP::_expand_prime_cache(0), $default_primes->[-1],
+     "the restored PP prime list ends at the default limit");
+  my ($restored_primes, @warnings);
+  {
+    local $SIG{__WARN__} = sub { push @warnings, @_ };
+    $restored_primes = primes(2, $default_precalc);
+  }
+  is_deeply($restored_primes, $default_primes,
+            "prime_memfree restores the default PP prime list");
+  is_deeply(\@warnings, [], "reading the restored PP prime list emits no warnings");
+  is(Math::Prime::Util::PP::_tiny_prime_count($default_primes->[-1]-1), $#$default_primes,
+     "the restored PP prime list has the correct indices");
 
   is(prime_get_config->{'assume_rh'}, 0, "default is not assume Riemann hypothesis");
   prime_set_config(assume_rh => 1);
