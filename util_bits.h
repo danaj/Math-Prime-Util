@@ -83,23 +83,18 @@
  * When the asm is present (e.g. compile with -march=native on a platform that
  * has them, like Nahelem+), then it is almost as fast as manually written asm.
  */
-#if BITS_PER_WORD == 64
- #if defined(__POPCNT__) && defined(__GNUC__) && 100*__GNUC__ + __GNUC_MINOR >= 402
+#if defined(__POPCNT__) && defined(__GNUC__) && 100*__GNUC__ + __GNUC_MINOR__ >= 402
+ #if BITS_PER_WORD == 64
    #define popcnt(b)  __builtin_popcountll(b)
  #else
-   static MAYBE_UNUSED int popcnt(UV b) {
-     b -= (b >> 1) & 0x5555555555555555;
-     b = (b & 0x3333333333333333) + ((b >> 2) & 0x3333333333333333);
-     b = (b + (b >> 4)) & 0x0f0f0f0f0f0f0f0f;
-     return (b * 0x0101010101010101) >> 56;
-   }
+   #define popcnt(b)  __builtin_popcount(b)
  #endif
 #else
  static MAYBE_UNUSED int popcnt(UV b) {
-   b -= (b >> 1) & 0x55555555;
-   b = (b & 0x33333333) + ((b >> 2) & 0x33333333);
-   b = (b + (b >> 4)) & 0x0f0f0f0f;
-   return (b * 0x01010101) >> 24;
+   b -= (b >> 1) & (UV_MAX/3);                         /* 0x5555... */
+   b = (b & (UV_MAX/5)) + ((b >> 2) & (UV_MAX/5));     /* 0x3333... */
+   b = (b + (b >> 4)) & (UV_MAX/17);                   /* 0x0f0f... */
+   return (UV)(b * (UV_MAX/255)) >> (BITS_PER_WORD-8); /* 0x0101... */
  }
 #endif
 
