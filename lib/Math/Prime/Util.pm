@@ -1487,7 +1487,9 @@ For larger inputs various methods are used including Dusart (2010),
 Büthe (2014,2015), and Axler (2014).
 These bounds do not assume the Riemann Hypothesis.
 If the configuration option C<assume_rh> has been set (it is off by default),
-then the Schoenfeld (1976) bounds can be used for very large values.
+then for inputs above C<10^20> both bounds use Dusart's 2018 refinement
+of Schoenfeld's bound, conditional on RH.
+This setting also applies when L<Math::Prime::Util::GMP> is installed.
 
 
 =head2 prime_count_approx

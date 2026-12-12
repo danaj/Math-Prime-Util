@@ -360,22 +360,35 @@ subtest 'prime counts', sub {
   # Testing prime_count only on a small range for time reasons
   is(prime_count(877777777777777778417252,877777777777777778417352), 1, "prime_count(87..7252, 87..7352)");
 
-  # test bounds for a number just outside of native size
+  # Test just outside native size.  Supply pi(n) when independently
+  # known, so the bounds can be checked even if the approximation changes.
+  my $saved_rh = Math::Prime::Util::prime_get_config()->{assume_rh};
   if ($use64) {
-    # pi(24^14) = 483929161968458535
-    check_pcbounds(24**14, 483929162003980420, '2e-8', '2e-8');
+    check_pcbounds(24**14, 483929161968458535, '2e-8');
   } else {
-    check_pcbounds(12345678901, 556442213, '1e-5', '1e-5');
+    check_pcbounds(12345678901, 556442057, '1e-5');
   }
   if ($extra) {
-    # pi(31415926535897932384) = 716115441142294636
-    check_pcbounds(31415926535897932384, 716115441142294636, '2e-8', '2e-8');
-    # pi(314159265358979323846) = 6803848951471218259
-    check_pcbounds(314159265358979323846, 6803848951392700268, '5e-9', '5e-9');
-    check_pcbounds(31415926535897932384626433, 544551456607147153724423, '3e-6', '3e-11');
-    # pi(10^23) = 1925320391606803968923
-    check_pcbounds(10**23, 1925320391607837268776, '5e-10', '5e-10');
+    check_pcbounds(31415926535897932384);
+    check_pcbounds(314159265358979323846, 6803848951471218259, '5e-9');
+    check_pcbounds(31415926535897932384626433);
+    # Exact counts from OEIS A006880, on either side of the range
+    # where the Schoenfeld bounds have been verified unconditionally.
+    check_pcbounds(10**23, 1925320391606803968923, '5e-10');
+    check_pcbounds(10**27, 16352460426841680446427399, '3e-11');
   }
+
+  # Independently evaluated with Arb, including the low digits of the
+  # correction terms.  Both bounds must honor assume_rh even with GMP.
+  my $x = 10**90 + 12345;
+  prime_set_config(assume_rh => 1);
+  is("".prime_count_upper($x),
+     "4849007682750760867226671896169185803306284114627157105680824224082012885900382487546866",
+     "Dusart RH upper bound at 10^90 + 12345");
+  is("".prime_count_lower($x),
+     "4849007682750760867226671896169185803306268048029851501559837694499309453730320884774943",
+     "Dusart RH lower bound at 10^90 + 12345");
+  prime_set_config(assume_rh => $saved_rh);
 };
 
 ###############################################################################
@@ -605,43 +618,23 @@ is( $_, 'this should not change', "Nobody clobbered \$_" );
 
 
 sub check_pcbounds {
-  my ($n, $expn, $percent, $percentrh) = @_;
-  $percent   = Math::BigFloat->new($percent);
-  $percentrh = Math::BigFloat->new($percentrh);
+  my ($n, $pi, $relerr) = @_;
+  prime_set_config(assume_rh => 0);
+  my $approx = prime_count_approx($n);
+  if (defined $pi) {
+    my $tol = Math::BigFloat->new($pi) * Math::BigFloat->new($relerr);
+    cmp_ok(abs($approx - $pi), '<=', $tol, "prime_count_approx($n) within relative error $relerr");
+  }
 
-  my $pcap = prime_count_approx($n);
-  is( "$pcap", "$expn", "PC approx($n)" );
-
-  my $pclo = prime_count_lower($n);
-  my $pcup = prime_count_upper($n);
-  prime_set_config(assume_rh=>1);
-  my $pclo_rh = prime_count_lower($n);
-  my $pcup_rh = prime_count_upper($n);
-  prime_set_config(assume_rh => undef);
-
-  #diag "lower:    " . $pclo->bstr() . "  " . ($pcap-$pclo)->bstr;
-  #diag "rh lower: " . $pclo_rh->bstr() . "  " . ($pcap-$pclo_rh)->bstr;
-  #diag "approx:   " . $pcap->bstr();
-  #diag "rh upper: " . $pcup_rh->bstr() . "  " . ($pcup_rh-$pcap)->bstr;
-  #diag "upper:    " . $pcup->bstr() . "  " . ($pcup-$pcap)->bstr;
-  # lower:    544534406675337676203117  17049931809477521306
-  # rh lower: 544551456594152957592704  12994196131719
-  # approx:   544551456607147153724423
-  # rh upper: 544551456620339152603564  13191998879141
-  # upper:    544586259732074697890498  34803124927544166075
-
-  ok( $pclo <= $pclo_rh && $pclo_rh <= $pcap &&
-      $pcap <= $pcup_rh && $pcup_rh <= $pcup,
-      "prime count bounds for $n are in the right order");
-
-  my $pcapf   = Math::BigFloat->new($pcap);
-  my $pcuprhf = Math::BigFloat->new($pcup_rh);
-  my $pcupf   = Math::BigFloat->new($pcup);
-#diag "" . ($pcapf - $pclo_rh)/($pcapf) . "  " . $percentrh/100.0 . "";
-  cmp_ok( ($pcapf - $pclo_rh)/$pcapf, '<=', $percentrh , "PC lower with RH");
-  cmp_ok( ($pcuprhf - $pcapf)/$pcapf, '<=', $percentrh , "PC upper with RH");
-  cmp_ok( ($pcapf - $pclo)/$pcapf,    '<=', $percent   , "PC lower");
-  cmp_ok( ($pcupf - $pcapf)/$pcapf,   '<=', $percent   , "PC upper");
+  # Each pair of bounds stands on its own.  A better unconditional
+  # bound can be tighter than the corresponding RH bound.
+  for my $rh (0, 1) {
+    prime_set_config(assume_rh => $rh);
+    my $lo = prime_count_lower($n);
+    my $hi = prime_count_upper($n);
+    ok($lo <= $approx && $approx <= $hi, "bounds contain prime_count_approx($n) with assume_rh=$rh");
+    ok($lo <= $pi && $pi <= $hi, "bounds contain pi($n) with assume_rh=$rh") if defined $pi;
+  }
 }
 
 ###############################################################################

@@ -29,6 +29,15 @@ Revision history for Perl module Math::Prime::Util
     - has_no_factors_above(n,k)       does n have no prime factor > k
     - has_no_factors_below(n,k)       does n have no prime factor < k
 
+    [FIXES]
+
+    - Fix off-by-one inverse_li results when floating-point rounding
+      obscures the comparison with an integer.
+
+    - Honor assume_rh for large prime count bounds even with MPU::GMP.
+      Use Dusart's tighter RH bound for both endpoints and preserve
+      their precision.  Remove the 1000-term limit from the PP
+      logarithmic integral's asymptotic series.
 
     [FUNCTIONALITY AND PERFORMANCE]
 

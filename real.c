@@ -321,7 +321,7 @@ NV Li(NV x) {
   return (NV) _Li((LNV)x);
 }
 
-LNV lnv_inverse_li(LNV lx, UV *ierr) {
+LNV lnv_inverse_li(LNV lx) {
 #if LNV_IS_QUAD
   const LNV limit = FLT128_MAX;
 #elif defined(HAS_LDBL_FUNCS)
@@ -352,27 +352,70 @@ LNV lnv_inverse_li(LNV lx, UV *ierr) {
     old_term = term;
     t -= term;
   }
-  if (ierr != 0) *ierr = (UV) fabslnv(old_term) + 2;
   return t;
 }
 
-UV inverse_li(UV x) {
-  UV r, i;
-  LNV lx = (LNV) x;
+#if HAVE_UINT128 && BITS_PER_WORD == 64
+/* On systems with binary64 long doubles, most inverse_li calls near
+ * 10^12 need a second comparison.  Evaluate Ei(log(k)) with 64 fraction
+ * bits before resorting to BigFloat.  k < 2^45 so log(k) < 32 and the
+ * positive series, including intermediate products, fits in 128 bits. */
+static UV inverse_li_fixed(UV k, UV x) {
+  const uint128_t one = (uint128_t)1 << 64;
+  const UV log2bits = UVCONST(12786308645202655659);  /* floor(2^64 log 2) */
+  int e = log2floor(k);
+  UV b = UVCONST(1) << e;
+  uint128_t z = ((uint128_t)(k-b) << 64) / (k+b);
+  uint128_t z2 = (z*z) >> 64;
+  uint128_t t = (uint128_t)e * log2bits;
+  uint128_t sum, term, gap, guard, target = (uint128_t)x << 64;
+  unsigned j;
+
+  /* log(k) = e log(2) + 2 atanh(z), 0 <= z <= 1/3. */
+  for (j = 1; z; j += 2) {
+    t += 2 * (z/j);
+    z = (z*z2) >> 64;
+  }
+
+  sum = (uint128_t)((euler_mascheroni + loglnv(loglnv((LNV)k))) * one);
+  for (term = one, j = 1; term; j++) {
+    /* term *= t/j, splitting the product at the binary point. */
+    term = (term * (t >> 64) + (term >> 64) * (UV)t
+            + (((uint128_t)(UV)term * (UV)t) >> 64)) / j;
+    sum += term/j;
+  }
+
+  /* In units of 2^-64, log(k) loses < 128 (e <= 44 and at most 21
+   * terms).  Ei amplifies that by k/log(k).  Rounding the factorial
+   * recurrence costs < exp(t) units per term before dividing by j,
+   * hence < 8*k in total.  Reserve 2^-40 for the native log(log(k)).
+   * Adjacent li values differ by more than 1/32 here. */
+  guard = 256 * (uint128_t)k / ((t >> 64) + 1) + 8*k + (one >> 40);
+  gap = (sum > target) ? sum-target : target-sum;
+  return gap > guard && gap + guard < one/32 ? k + (sum < target) : 0;
+}
+#endif
+
+/* Return 0 to request a higher precision comparison in PP.  Even when
+ * adjacent Li values are distinguishable, one can round across x. */
+UV checked_inverse_li(UV x) {
+  LNV t, lx = (LNV) x;
+#if LNV_IS_QUAD || defined(HAS_LDBL_FUNCS)
+  LNV guard = 64 * LNV_EPSILON * lx;
+#else
+  LNV guard = 64 * DBL_EPSILON * lx;
+#endif
+  UV r;
 
   if (x <= 2) return x + (x > 0);
-  r = (UV) ceill( lnv_inverse_li(lx,&i) ); /* 'i' set to about expected error */
-  /* Meet our more stringent goal of an exact answer. */
-  if (_Li((LNV)(r-1)) >= lx) {
-    while (_Li((LNV)(r-i)) >= lx) r -= i;
-    for (i = i/2; i > 0; i /= 2)
-      if (_Li((LNV)(r-i)) >= lx) r -= i;
-  } else if (_Li((LNV)r) < lx) {
-    while (_Li((LNV)(r+i-1)) < lx) r += i;
-    for (i = i/2; i > 0; i /= 2)
-      if (_Li((LNV)(r+i-1)) < lx) r += i;
-  }
-  return r;
+  t = lnv_inverse_li(lx);
+  r = 1 + (UV)t;
+  if (_Li((LNV)(r-1)) < lx - guard && _Li((LNV)r) > lx + guard) return r;
+#if HAVE_UINT128 && BITS_PER_WORD == 64
+  if (r < (UVCONST(1) << 45))
+    return inverse_li_fixed((UV)(t + 0.5L), x);
+#endif
+  return 0;
 }
 
 static long double ld_inverse_R(long double lx) {

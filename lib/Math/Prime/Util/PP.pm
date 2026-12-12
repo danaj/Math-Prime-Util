@@ -4217,27 +4217,30 @@ sub inverse_li_nv {
   $t;
 }
 
-sub _inverse_li_bigfloat_value {
+# Keep the decimal result of GMP's real functions out of native floats.
+sub _log_bigfloat {
+  my($x, $acc) = @_;
+  return _upgrade_to_float(Math::Prime::Util::GMP::logreal("$x", $acc), $acc)
+    if $Math::Prime::Util::_GMPfunc{"logreal"} && $Math::Prime::Util::GMP::VERSION >= 0.53;
+  return _upgrade_to_float("$x", $acc)->blog(undef, $acc);
+}
+
+# Integer inverses and prime count bounds need absolute accuracy even
+# when the result has many more digits than BigFloat's default scale.
+sub _li_bigfloat_value {
   my($x, $acc) = @_;
   my $workacc = $acc + 5;
-
-  # Explicit construction accuracy avoids losing digits to a user-set
-  # Math::BigFloat class accuracy before we can raise it here.
-  my $bx = _upgrade_to_float("$x", $workacc);
-  my $logx = $bx->copy->blog(undef, $workacc);
+  my $logx = _log_bigfloat($x, $workacc);
 
   if ($Math::Prime::Util::_GMPfunc{"li"} &&
-      defined $Math::Prime::Util::GMP::VERSION &&
       $Math::Prime::Util::GMP::VERSION >= 0.53) {
-    my $li = Math::BigFloat->new(
-      Math::Prime::Util::GMP::li("$x", $workacc), $workacc
-    );
-    return ($li, $logx);
+    return (_upgrade_to_float(Math::Prime::Util::GMP::li("$x", $workacc), $workacc), $logx);
   }
 
   # The asymptotic Li series cannot distinguish adjacent large integers.
   # This convergent Ei(log(x)) series is slower, but gives the needed digits.
-  my $tol = Math::BigFloat->new("1e-" . ($acc + 2), $workacc);
+  my $places = $workacc - length("$x");
+  my $tol = Math::BigFloat->new("1e-$places", $workacc);
   my $fact_n = Math::BigFloat->new(1, $workacc);
   my $sum = Math::BigFloat->new(0, $workacc);
   for (my $k = 1; ; $k++) {
@@ -4247,7 +4250,8 @@ sub _inverse_li_bigfloat_value {
     last if $term < $tol;
   }
   $sum->badd(Math::BigFloat->new(_Euler($workacc), $workacc));
-  $sum->badd($logx->copy->blog(undef, $workacc));
+  # log(log(x)) only contributes to the low digits.
+  $sum->badd(_log_bigfloat($logx, $places + 5), $workacc);
   return ($sum, $logx);
 }
 
@@ -4256,78 +4260,48 @@ sub inverse_li {
   validate_integer_nonneg($n);
 
   return (0,2,3,5,6,8)[$n] if $n <= 5;
-  my $t = Math::Prime::Util::inverse_li_nv(0.0 + "$n");
-
-  $t = Mtoint($t + 0.5);
-
-  # Native Li has enough precision to distinguish adjacent values here.
-  if ($n <= 1_000_000_000_000) {
-    my $inc = 128;
-    if (int(MLi($t-1)) >= $n) {
-      $t -= $inc while int(MLi($t-$inc)) >= $n;
-      for ($inc = $inc >> 1;  $inc > 0;  $inc >>= 1) {
-        $t -= $inc if int(MLi($t-$inc)) >= $n;
-      }
-    } elsif (int(MLi($t)) < $n) {
-      $t += $inc while int(MLi($t+$inc-1)) < $n;
-      for ($inc = $inc >> 1;  $inc > 0;  $inc >>= 1) {
-        $t += $inc if int(MLi($t+$inc-1)) < $n;
-      }
-    }
-    return $t;
-  }
 
   no warnings 'once';
   local $Math::BigFloat::accuracy = undef;
   local $Math::BigFloat::precision = undef;
 
-  my $acc = length("$n") + 20;
+  my $digits = length("$n");
+  my $acc = $digits + 20;
+  my $t;
+  if ($digits < 300) {
+    my $est = Math::Prime::Util::inverse_li_nv(0.0 + "$n");
+    if ($n <= 1_000_000_000_000 && !getconfig()->{'xs'}) {
+      # As in checked_inverse_li, leave room for rounding error at
+      # both endpoints.  This includes GMP li converted to an NV.
+      my $k = int($est) + 1;
+      my $nv = 0.0 + "$n";
+      my $guard = 64 * 2**-52 * $nv;
+      return Mtoint($k) if MLi($k-1) < $nv-$guard && MLi($k) > $nv+$guard;
+    }
+    $t = Mtoint($est + 0.5);
+  } else {
+    # Seed Newton without converting the whole integer to an NV.
+    my $l = log(substr("$n",0,15)) + ($digits-15) * log(10);
+    $t = Mtoint(_upgrade_to_float("$n", $acc)->bmul($l + log($l)));
+  }
   my $target = _upgrade_to_float("$n", $acc);
 
-  # Native floating point starts with about 15 useful digits.  Repeated
-  # high-precision Newton corrections recover accuracy for much larger input.
-  for (1 .. 10) {
-    my($li, $logt) = _inverse_li_bigfloat_value($t, $acc);
-    my $move = _truncate_bigfloat_to_string(
-      $li->copy->bsub($target)->bmul($logt)
-    );
-    last if $move eq '0';
-    $t = Msubint($t, $move);
-  }
-
-  my($li) = _inverse_li_bigfloat_value($t, $acc);
-  my $cmp = $li->bcmp($target);
-  my $cmp_at = sub {
-    my($v) = _inverse_li_bigfloat_value($_[0], $acc);
-    $v->bcmp($target);
-  };
-  my($lo, $hi, $step);
-  if ($cmp >= 0) {
-    $hi = $t;
-    $step = 1;
-    $lo = Msubint($t, $step);
-    while ($cmp_at->($lo) >= 0) {
-      $hi = $lo;
-      $step = Mmulint($step, 2);
-      $lo = Msubint($t, $step);
-    }
-  } else {
-    $lo = $t;
-    $step = 1;
-    $hi = Maddint($t, $step);
-    while ($cmp_at->($hi) < 0) {
-      $lo = $hi;
-      $step = Mmulint($step, 2);
-      $hi = Maddint($t, $step);
+  # Newton's correction is measured in units of the integer argument.
+  # Since li'(t) = 1/log(t) decreases, li(t)-li(t-1) > 1/log(t)
+  # and li(t+1)-li(t) > 1/(2 log(t)) for t >= 2.  In these cases the
+  # current evaluation alone identifies the ceiling.
+  while (1) {
+    my($li, $logt) = _li_bigfloat_value($t, $acc);
+    my $move = $li->bsub($target)->bmul($logt);
+    if ($move > -1 && $move < 1) {
+      return $t if $move >= 0;
+      $t = Maddint($t, 1);
+      return $t if $move > -0.5;
+      # Otherwise check t+1 on the next iteration.
+    } else {
+      $t = Msubint($t, _truncate_bigfloat_to_string($move));
     }
   }
-
-  while (Msubint($hi, $lo) > 1) {
-    my $mid = Mdivint(Maddint($lo, $hi), 2);
-    if ($cmp_at->($mid) >= 0) { $hi = $mid; }
-    else                      { $lo = $mid; }
-  }
-  $hi;
 }
 sub _inverse_R {
   # uncoverable subroutine
@@ -4484,11 +4458,35 @@ sub prime_count_approx {
   Mtoint($result+0.5);
 }
 
+# GMP's prime_count_* bounds are unconditional.  Select the RH formula
+# here, using GMP for the real functions when available.
+sub _prime_count_rh {
+  my($x, $upper) = @_;
+  no warnings 'once';
+  local $Math::BigFloat::accuracy = undef;
+  local $Math::BigFloat::precision = undef;
+
+  my $digits = length("$x");
+  my $acc = $digits + 20;
+  my($li, $logx) = _li_bigfloat_value($x, $acc);
+  # The correction is of order sqrt(x) log(x).  Compute it to absolute
+  # precision too, then restore full precision for the final addition.
+  my $prec = int($digits/2) + 25;
+  my $sqrtx = Math::BigFloat->new("$x")->bsqrt($prec);
+  $logx->bround($prec);
+  # Dusart (2018), Proposition 2.6, bounds |pi(x) - li(x)| on RH.
+  $logx->bsub(_log_bigfloat($logx, $prec));
+  my $delta = $sqrtx * $logx / (8 * Pi($prec));
+  Mtoint($upper ? $li->badd($delta, $acc) : $li->bsub($delta, $acc));
+}
+
 sub prime_count_lower {
   my($x) = @_;
   validate_integer_nonneg($x);
 
   return _tiny_prime_count($x) if $x < $_primes_small[-1];
+
+  return _prime_count_rh($x,0) if $x > 1e20 && getconfig()->{'assume_rh'};
 
   return maybetobigint(Math::Prime::Util::GMP::prime_count_lower($x))
     if $Math::Prime::Util::_GMPfunc{"prime_count_lower"};
@@ -4535,11 +4533,6 @@ sub prime_count_lower {
     # Dusart 2018: $lix - ($sqx/$fl1) * 2;                               # 1e20
     my($lix,$sqx) = (MLi($x),sqrt($x));
     $result = $lix - 2 * $sqx / $fl1;
-  } elsif (getconfig()->{'assume_rh'}) {
-    # Dusart 2018, Proposition 2.6:
-    my($lix,$sqx) = (MLi($x),sqrt($x));
-    my $pi8 = ref($x) ? Math::BigFloat->bpi(_find_big_acc($x))*8 : PI_TIMES_8;
-    $result = $lix - log($x/$fl1) * $sqx / $pi8;
   } elsif ($x < 1.101e26) {
     # Johnston 2021 Corollary 3.3
     my($lix,$sqx) = (MLi($x),sqrt($x));
@@ -4566,6 +4559,8 @@ sub prime_count_upper {
 
   # Give an exact answer for what we have in our little table.
   return _tiny_prime_count($x) if $x < $_primes_small[-1];
+
+  return _prime_count_rh($x,1) if $x >= 1e20 && getconfig()->{'assume_rh'};
 
   return maybetobigint(Math::Prime::Util::GMP::prime_count_upper($x))
     if $Math::Prime::Util::_GMPfunc{"prime_count_upper"};
@@ -4638,7 +4633,7 @@ sub prime_count_upper {
       $a = ($x < 110e7) ? 0.032 : ($x < 1001e7) ? 0.027 : 0.021;
       $result -= $a * $fl1*sqrt($x)/PI_TIMES_8;
     }
-  } elsif ($x < 1.101e26 || getconfig()->{'assume_rh'}) {
+  } elsif ($x < 1.101e26) {
     my($lix,$sqx) = (MLi($x),sqrt($x));     # Schoenfeld / Johnston 2021
     my $pi8 = ref($x) ? Math::BigFloat->bpi(_find_big_acc($x))*8 : PI_TIMES_8;
     $result = $lix + $fl1 * $sqx / $pi8;
@@ -12203,7 +12198,8 @@ sub LogarithmicIntegral {
     my $xlen = length($x->copy->bfloor->bstr());
     $xdigits = $xlen if $xdigits < $xlen;
     $finalacc = $xdigits;
-    $xdigits += length(int(log(0.0+"$x"))) + 1;
+    # log(x) < 3 * xlen for x >= 1, even beyond native FP range.
+    $xdigits += length($x >= 1 ? 3*$xlen : int(log(0.0+"$x"))) + 1;
     $tol = Math::BigFloat->new(10)->bpow(-$xdigits);
     $x->accuracy($xdigits);
   }
@@ -12215,7 +12211,9 @@ sub LogarithmicIntegral {
     # n = 1  =>  1!/(logx)^1 = 1/logx
     my $term = $invx;
     my $sum = 1.0 + $term;
-    for my $n (2 .. 1000) {
+    # Consecutive terms have ratio n/log(x).  The least term can
+    # occur well past 1000 for large BigFloat arguments.
+    for (my $n = 2; ; $n++) {
       my $last_term = $term;
       $term *= $n * $invx;
       last if $term < $tol;

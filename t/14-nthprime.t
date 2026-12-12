@@ -209,15 +209,20 @@ subtest 'inverse_li and inverse_li_nv', sub {
     [qw/0 2 3 5 6 8 10 12 15 18 21 24 27 30 34 37 41 45 49 53 57 61 65 69 73 78 82 86 91 95 100 105 109 114 119 123 128 133 138 143 148 153 158 163 168 173 179 184 189 194 199/],
     "inverse_li: Li^-1(0..50)"
   );
-  # Allow +/- 2 for floating point differences in LogarithmicIntegral
-  like(inverse_li(1000000000), qr/^2280162741[34567]$/, "inverse_li(1e9)");
-  SKIP: {
-    skip "large GMP inverse_li exactness on 64-bit builds", 1
-      unless $use64 && $Math::Prime::Util::_GMPfunc{"li"} &&
-             defined $Math::Prime::Util::GMP::VERSION &&
-             $Math::Prime::Util::GMP::VERSION >= 0.53;
-    is("".inverse_li("1000000000000000"), "37124507851936145",
-       "GMP inverse_li distinguishes adjacent large integers");
+  # Arb verifies li(k-1) < n <= li(k) for each pair.  The three inputs
+  # just below 10^12 exercise rounding in XS, PP and GMP li as an NV.
+  for my $pair (
+    [qw/1000000000       22801627415/],
+    [qw/859638383392     25651209689229/],  # li(k) - n is about 1.76e-7
+    [qw/999999999501     29996219454760/],
+    [qw/999999999968     29996219469251/],
+    [qw/999999999998     29996219470182/],
+    [qw/1000000000000    29996219470245/],
+    [qw/1000000000001    29996219470276/],
+    [qw/1000000000000000 37124507851936145/],
+  ) {
+    my($n,$k) = @$pair;
+    is("".inverse_li($n), $k, "inverse_li($n) distinguishes adjacent integers");
   }
   {
     require Math::BigFloat;
@@ -238,6 +243,15 @@ subtest 'inverse_li and inverse_li_nv', sub {
     is("".inverse_li("1" . "0" x 80),
        "18844022416372637964706578482119317307161920748467460578975668612761459942569065796",
        "inverse_li convergent series reaches its tolerance");
+  }
+  SKIP: {
+    skip "extended inverse_li beyond binary64 range", 1 unless $extra;
+    is("".inverse_li("1" . "0" x 310),
+       "7193783723227916218951124851485028444536763709047233277165882933076161163563500" .
+       "8037146542031429912762121282660779115434576146487318056136725395240387358213668" .
+       "8740780812719096034495322855263365664699222107987398751453801436907545422060974" .
+       "2424402706934301327865255207454749563780631603552352588746237402213681580771",
+       "inverse_li can seed Newton beyond the binary64 range");
   }
 
   my @invli_nv = (

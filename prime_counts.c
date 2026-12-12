@@ -540,7 +540,7 @@ UV nth_prime_upper(UV n)
   if (n > 46254833) {
     long double klogk = fn*flogn, logklogk = logl(klogk);
     long double E = sqrt(klogk)*logklogk*logklogk/25.132741228718345907701147L;
-    return inverse_li(n) + floorl( E * 2.0/flogn );
+    return ceill(lnv_inverse_li(n)) + floorl( E * 2.0/flogn );
   }
 #endif
 
@@ -659,8 +659,9 @@ UV nth_prime(UV n)
     /* A binary search on RiemannR is nice, but ends up either often being
      * being higher (requiring going backwards) or biased and then far too
      * low.  Using the inverse Li is easier and more consistent. */
-    UV lower_limit = inverse_li(n);
-    UV correction = inverse_li(isqrt(n))/4;
+    /* Only estimates are needed here.  The count below fixes the index. */
+    UV lower_limit = (UV)lnv_inverse_li((LNV)n);
+    UV correction = (UV)lnv_inverse_li((LNV)isqrt(n))/4;
     /* For even better performance, add in half the usual correction, which
      * will get us even closer, so even less sieving required.  However, it
      * is now possible to get a result higher than the value, so we'll need

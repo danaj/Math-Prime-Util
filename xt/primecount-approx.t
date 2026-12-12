@@ -3,7 +3,9 @@ use strict;
 use warnings;
 
 use Test::More;
-use Math::Prime::Util qw/prime_count prime_count_lower prime_count_upper prime_count_approx/;
+use Digest::SHA qw/sha256_hex/;
+use Math::Prime::Util qw/prime_count prime_count_lower prime_count_upper prime_count_approx
+                         prime_set_config LogarithmicIntegral/;
 
 my %pivals = (
                 1000 =>                168,
@@ -130,7 +132,7 @@ my %pivals = (
 );
 
 use Math::BigInt try=>"GMP,Pari";
-plan tests => 3*scalar(keys %pivals);
+plan tests => 3*scalar(keys %pivals) + 3;
 
 foreach my $n (sort {$a <=> $b} keys %pivals) {
   my $pin = $pivals{$n};
@@ -147,3 +149,18 @@ foreach my $n (sort {$a <=> $b} keys %pivals) {
                     : 0.2;
   cmp_ok( abs($pin - $approx) * (100.0 / $percent_limit), '<=', $pin, "prime_count_approx($n) within $percent_limit\% of Pi($n)");
 }
+
+# At log(x) ~ 5987, truncating the asymptotic series at term 1000
+# loses more than the entire RH interval.  Arb isolated these integers
+# at 10656 bits.  Hash the decimal strings without a trailing newline.
+my $x = Math::BigInt->new(10)->bpow(2600)->badd(12345);
+prime_set_config(assume_rh => 1);
+is(sha256_hex("".prime_count_upper($x)),
+   '8315d3759425ec0c734abb141f5ad372694831ea8267389f140e5a868aad28c6',
+   'floor of the Dusart RH upper endpoint at 10^2600 + 12345');
+is(sha256_hex("".prime_count_lower($x)),
+   '5d01a199c43a53ad691e3494386fbf1ec58a2e243a854f4a56c4010ed3b37d8f',
+   'floor of the Dusart RH lower endpoint at 10^2600 + 12345');
+is(sha256_hex(LogarithmicIntegral($x)->as_int->bstr()),
+   '1a5a2504ad9106a34b7a469f633525496b9678c34d5d776fe44f2b631e4458d1',
+   'integer part of li(10^2600 + 12345)');

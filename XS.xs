@@ -3395,16 +3395,20 @@ is_polygonal(IN SV* svn, IN UV k, IN SV* svroot = 0)
 
 void inverse_li(IN SV* svn)
   PREINIT:
-    UV n;
+    UV n, r;
   PPCODE:
     if (_validate_and_set(&n, aTHX_ svn, IFLAG_NONNEG)) {
+      if (n == 0) XSRETURN_UV(0);
 #if BITS_PER_WORD == 64
       /* Larger values need more precision to identify the exact integer. */
-      if (n <= UVCONST(1000000000000) && n < MPU_MAX_PRIME_IDX)
+      if (n <= UVCONST(1000000000000))
 #else
       if (n < MPU_MAX_PRIME_IDX)
 #endif
-        XSRETURN_UV(inverse_li(n));
+      {
+        r = checked_inverse_li(n);
+        if (r != 0) XSRETURN_UV(r);
+      }
     }
     DISPATCHPP_RETURN();
 
@@ -3422,7 +3426,7 @@ void inverse_li_nv(IN SV* svx)
       if (xtype && !(xtype & (IS_NUMBER_INFINITY | IS_NUMBER_NAN))) {
         x = SvROK(svx) ? STRTONV(xstr) : SvNV(svx);
         if (x >= 0.0 && MPU_NV_ISFINITE(x)) {
-          ret = (NV)lnv_inverse_li(x,0);
+          ret = (NV)lnv_inverse_li(x);
           if (MPU_NV_ISFINITE(ret))
             XSRETURN_NV(ret);
           croak("inverse_li_nv: result is outside native floating-point range");

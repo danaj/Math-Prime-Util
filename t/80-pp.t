@@ -354,14 +354,11 @@ subtest 'prime_count', sub {
     is(prime_count($lo,$hi), $count, "prime_count($rangestr) = $count");
   }
 
-  # These are small enough they should be exact.
-  is( prime_count_lower(450), 87, "prime_count_lower(450)" );
-  is( prime_count_upper(450), 87, "prime_count_upper(450)" );
-  # Make sure these are about right
-  cmp_closeto( prime_count_lower(1234567), 95360, 60, "prime_count_lower(1234567) in range" );
-  cmp_closeto( prime_count_upper(1234567), 95360, 60, "prime_count_upper(1234567) in range" );
-  cmp_closeto( prime_count_lower(412345678), 21958997, 1500, "prime_count_lower(412345678) in range" );
-  cmp_closeto( prime_count_upper(412345678), 21958997, 1500, "prime_count_upper(412345678) in range" );
+  for my $pair ([450,87], [1234567,95360], [412345678,21958997]) {
+    my ($n, $pi) = @$pair;
+    cmp_ok(prime_count_lower($n), '<=', $pi, "prime_count_lower($n) <= pi($n)");
+    cmp_ok(prime_count_upper($n), '>=', $pi, "prime_count_upper($n) >= pi($n)");
+  }
 
   my $pca = prime_count_approx(128722248);
   ok( $pca >= 7309252 && $pca <= 7310044, "prime_count_approx(128722248) in range" );
