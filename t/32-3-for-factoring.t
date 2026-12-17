@@ -36,6 +36,19 @@ subtest 'forfactored and squarefree iterators' => sub {
 
   $s = 0; forsquarefree    { $s += $_ } 7193953,7195732; is($s, 7813597636, "forsquarefree {} 7193953,7195732");
   $s = 0; forsquarefreeint { $s += $_ } 7193953,7195732; is($s, 7813597636, "forsquarefreeint {} 7193953,7195732");
+
+  if ($use64 && Math::Prime::Util::prime_get_config->{'xs'}) {
+    # 6637 is just above the sieve cutoff, with the last multiplier 246.
+    my $n = 246 * 6637 * 6637;
+    my @r;
+    forsquarefreeint { push @r, $_-$n } $n-4, $n+4;
+    is_deeply(\@r, [-4,-1,3,4], "forsquarefreeint across 246 * 6637^2");
+
+    my $hi = ~0;
+    @r = ();
+    forsquarefreeint { push @r, $hi-$_ } $hi-4, $hi;
+    is_deeply(\@r, [4,2,0], "forsquarefreeint ending at UV_MAX");
+  }
 };
 
 subtest 'bigint ranges' => sub {

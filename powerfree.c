@@ -315,6 +315,22 @@ unsigned char* range_issquarefree(UV lo, UV hi) {
       p += 1 + (p > 2);
     }
   }
+  /* For a short interval high up, sieve small prime squares as usual.
+   * For larger squares reverse the loops: for each m mark all m*d^2
+   * in [lo,hi] with d > cut.  Composite d are harmless.  Starting at
+   * floor(sqrt(hi/m)) keeps the products within UV even at UV_MAX. */
+  if (sqrthi > 65535 && range <= sqrthi) {
+    UV m, cut = 3 * icbrt(hi);
+    UV maxm = hi / ((cut+1) * (cut+1));
+    for (m = 1; m <= maxm; m++) {
+      UV d = isqrt(hi/m);
+      while (d > cut && m*d*d >= lo) {
+        isf[m*d*d - lo] = 0;
+        d--;
+      }
+    }
+    sqrthi = cut;
+  }
   if (sqrthi >= 7) { /* Sieve multiples of higher prime squares */
     unsigned char* segment;
     UV seg_base, seg_low, seg_high;
