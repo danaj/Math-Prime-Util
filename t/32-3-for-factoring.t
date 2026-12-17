@@ -48,6 +48,14 @@ subtest 'forfactored and squarefree iterators' => sub {
     @r = ();
     forsquarefreeint { push @r, $hi-$_ } $hi-4, $hi;
     is_deeply(\@r, [4,2,0], "forsquarefreeint ending at UV_MAX");
+
+    for my $len (48,49,256) {
+      @r = ();
+      forsquarefreeint { push @r, $hi-$_ } $hi-$len+1, $hi;
+      my @want = grep { Math::Prime::Util::is_square_free($hi-$_) }
+                 reverse 0 .. $len-1;
+      is_deeply(\@r, \@want, "forsquarefreeint last $len native integers");
+    }
   }
 };
 
