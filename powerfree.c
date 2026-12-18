@@ -304,6 +304,12 @@ unsigned char* range_issquarefree(UV lo, UV hi) {
   sqrthi = isqrt(hi);
 
   New(0, isf, range, unsigned char);
+  /* Avoid setting up a sieve for a handful of large integers. */
+  if (sqrthi > 65535 && range <= (sqrthi >= (1UL << 29) ? 48 : 8)) {
+    for (i = 0; i < range; i++)
+      isf[i] = is_square_free(lo+i);
+    return isf;
+  }
   memset(isf, 1, range);
   if (lo == 0) isf[0] = 0;
 
@@ -314,6 +320,24 @@ unsigned char* range_issquarefree(UV lo, UV hi) {
         isf[i] = 0;
       p += 1 + (p > 2);
     }
+  }
+  /* For a short interval high up, sieve small prime squares as usual.
+   * For larger squares reverse the loops: for each m mark all m*d^2
+   * in [lo,hi] with d > cut.  Composite d are harmless.  Starting at
+   * floor(sqrt(hi/m)) keeps the products within UV even at UV_MAX. */
+  if (sqrthi > 65535 && range <= sqrthi) {
+    UV m, cut = 3 * icbrt(hi);
+    UV maxm = hi / ((cut+1) * (cut+1));
+    for (m = 1; m <= maxm; m++) {
+      UV d;
+      if (m % 4 == 0 || m % 9 == 0) continue;  /* already marked */
+      d = isqrt(hi/m);
+      while (d > cut && m*d*d >= lo) {
+        isf[m*d*d - lo] = 0;
+        d--;
+      }
+    }
+    sqrthi = cut;
   }
   if (sqrthi >= 7) { /* Sieve multiples of higher prime squares */
     unsigned char* segment;
