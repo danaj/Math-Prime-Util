@@ -691,23 +691,23 @@ int find_first_linear_form_prime(IV start, uint32_t nf, const mpu_linear_form_t*
                                  IV* result) {
   lf_run_t run;
   lf_state_t* st;
-  lf_wide_t A = start, B = (lf_wide_t)IV_MAX, B0, end, span = 1023;
+  lf_wide_t A = start, B = (lf_wide_t)IV_MAX, b0, end, span = 1023;
   int trim, rc, done;
 
   if (result == NULL || (nf > 0 && forms == NULL)) return MPU_LF_BADARG;
   if (nf == 0) { *result = start;  return MPU_LF_OK; }
   if (!lf_clamp(nf, forms, &A, &B, &trim)) return trim ? MPU_LF_OVERFLOW : MPU_LF_NONE;
-  B0 = B;
+  b0 = B;
 
   lf_run_init(&run, nf, 1);
   st = lf_cache_take();
   for (;;) {
-    end = (B0 - A > span) ? A + span : B0;
+    end = (b0 - A > span) ? A + span : b0;
     rc = lf_search(&run, A, end, nf, forms, &st, &done);
     if (rc < 0) break;
     if (run.n > 0)  { *result = (IV)run.list[0];  rc = MPU_LF_OK;  break; }
     if (done)       { rc = MPU_LF_NONE;  break; }
-    if (end == B0)  { rc = (trim || B0 == (lf_wide_t)IV_MAX) ? MPU_LF_OVERFLOW : MPU_LF_NONE;  break; }
+    if (end == b0)  { rc = (trim || b0 == (lf_wide_t)IV_MAX) ? MPU_LF_OVERFLOW : MPU_LF_NONE;  break; }
     A = end + 1;
     if (span < ((lf_wide_t)1 << 62)) span = 2 * span + 1;
   }
