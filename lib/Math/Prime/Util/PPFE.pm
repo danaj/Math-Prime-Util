@@ -231,6 +231,8 @@ sub entropy_bytes {
 *inverse_li_nv = \&Math::Prime::Util::PP::inverse_li_nv;
 *sieve_prime_cluster = \&Math::Prime::Util::PP::sieve_prime_cluster;
 *sieve_range = \&Math::Prime::Util::PP::sieve_range;
+*sieve_linear_forms = \&Math::Prime::Util::PP::sieve_linear_forms;
+*sieve_linear_forms_next = \&Math::Prime::Util::PP::sieve_linear_forms_next;
 *lucky_numbers = \&Math::Prime::Util::PP::lucky_numbers;
 *powerful_numbers = \&Math::Prime::Util::PP::powerful_numbers;
 

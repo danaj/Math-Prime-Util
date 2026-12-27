@@ -47,6 +47,7 @@ WriteMakefile1(
                     'congruent_numbers.o ' .
                     'totients.o '     .
                     'sieve_cluster.o '.
+                    'sieve_linear_forms.o '.
                     'sieve.o '        .
                     'lucky_numbers.o '.
                     'lmo.o '          .
