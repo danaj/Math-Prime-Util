@@ -26,9 +26,12 @@
  *     Lucas for every form (as in sieve_cluster.c).
  *
  * The sieve removes m whose form value is a sieving prime p, yet that value is
- * itself prime.  Those values are <= max_sieve_prime, so they lie within a
- * short run at either end of the range, which is scanned directly.  Only the
- * middle part is sieved.
+ * itself prime.  Those m = (p - b_i)/a_i are few, so they are tested
+ * separately and merged into the output.
+ *
+ * Limited searches and find_first_linear_form_prime() scan in doubling windows
+ * so the wheel is sized only for what is needed; the sieve state is cached
+ * between calls (when not threaded).
  *
  * The range is first cut to where every form is in [2, UV_MAX].  Then
  * a*m+b can be evaluated exactly with wrapping UV arithmetic.  A range that
@@ -82,8 +85,10 @@ void sieve_linear_forms_clear_cache(void) { }
 #define LF_MAX_MOD           ((UV)1 << (BITS_PER_WORD - 2))  /* Wheel modulus cap */
 #define LF_MAX_TABLE_PERIOD  ((uint32_t)1 << 23)             /* 1MB bit tables */
 #define LF_MAX_TABLES        32
+#define LF_MAX_CACHED_TABLES 128
 #define LF_MAX_PRIME         ((UV)1 << 30)
 #define LF_TINY_WIDTH        24                              /* Scan directly */
+#define LF_FIRST_WINDOW      1024
 #define LF_MAXSMALL          997
 
 #define LF_UMAX  ((lf_wide_t)UV_MAX)
@@ -123,6 +128,8 @@ typedef struct {
   uint32_t num_forms;
   const mpu_linear_form_t* forms;   /* canonical, ascending: tested last to first */
   UV* vals;                         /* scratch for the form values */
+  lf_wide_t* exc;                   /* solutions the sieve cannot see */
+  size_t num_exc, idx_exc, cap_exc;
   UV* list;
   size_t count, cap;
   UV limit;
@@ -131,9 +138,17 @@ typedef struct {
 
 static void lf_run_init(lf_run_t* run, uint32_t num_forms, UV limit) {
   run->num_forms = 0;  run->forms = NULL;
-  run->count = 0;  run->cap = 64;  run->limit = limit;  run->stopped = 0;
+  run->exc = NULL;     run->num_exc = run->idx_exc = run->cap_exc = 0;
+  run->count = 0;      run->cap = 64;  run->limit = limit;  run->stopped = 0;
   New(0, run->list, run->cap, UV);
   New(0, run->vals, (num_forms > 0) ? num_forms : 1, UV);
+}
+
+static void lf_run_clear_scratch(lf_run_t* run) {
+  Safefree(run->exc);
+  Safefree(run->vals);
+  run->exc = NULL;
+  run->vals = NULL;
 }
 
 static int lf_pass1(UV val) {
@@ -141,8 +156,8 @@ static int lf_pass1(UV val) {
   return (val & 1) && is_euler_plumb_pseudoprime(val);
 }
 
-/* Test m.  Store it if every form is prime.  Returns 1 once limit is reached. */
-static int lf_check(lf_run_t* run, UV m) {
+/* Test m (all form values must lie in [2, UV_MAX]).  Returns 1 if all are prime. */
+static int lf_is_solution(lf_run_t* run, UV m) {
   uint32_t i;
   for (i = run->num_forms; i-- > 0; ) {
     run->vals[i] = (UV)run->forms[i].a * m + (UV)run->forms[i].b;
@@ -151,16 +166,32 @@ static int lf_check(lf_run_t* run, UV m) {
   for (i = run->num_forms; i-- > 0; )
     if (run->vals[i] > LF_MAXSMALL && !is_almost_extra_strong_lucas_pseudoprime(run->vals[i], 1))
       return 0;
-  if (run->count >= run->cap) { run->cap *= 2;  Renew(run->list, run->cap, UV); }
-  run->list[run->count++] = m;
-  return run->stopped = (run->count >= run->limit);
+  return 1;
+}
+
+/* Store m.  Returns 1 once limit is reached. */
+static int lf_report(lf_run_t* run, lf_wide_t m) {
+  if (!run->stopped) {
+    if (run->count >= run->cap) { run->cap *= 2;  Renew(run->list, run->cap, UV); }
+    run->list[run->count++] = (UV)m;
+    run->stopped = (run->count >= run->limit);
+  }
+  return run->stopped;
+}
+
+/* Report m, preceded by any exceptional solutions below it. */
+static int lf_emit(lf_run_t* run, lf_wide_t m) {
+  while (run->idx_exc < run->num_exc && run->exc[run->idx_exc] < m)
+    if (lf_report(run, run->exc[run->idx_exc++]))
+      return 1;
+  return lf_report(run, m);
 }
 
 /* Test every m in [lo, hi].  Returns 1 if stopped. */
 static int lf_scan(lf_run_t* run, lf_wide_t lo, lf_wide_t hi) {
   lf_wide_t m;
   for (m = lo; m <= hi; m++)
-    if (lf_check(run, (UV)m)) return 1;
+    if (lf_is_solution(run, (UV)m) && lf_report(run, m)) return 1;
   return 0;
 }
 
@@ -231,10 +262,11 @@ typedef struct {
   lf_prime_t** seq;           /* Primes in descending score (ties by size) */
   size_t num_seq, cap_seq;
   size_t num_wheel;           /* seq[0..num_wheel-1] are in the wheel */
-  size_t num_used;            /* seq[0..num_used-1] sieved the last call */
+  size_t num_used;            /* seq[0..num_used-1] sieve the current window */
   UV mod;                     /* Wheel modulus M */
   UV* res;                    /* Sorted admissible residues mod M */
   size_t num_res;
+  uint32_t obstruction;       /* A prime that excludes every residue, or 0 */
   lf_table_t* tabs;           /* Tables built for the current wheel */
   size_t num_tabs, cap_tabs;
 } lf_state_t;
@@ -403,6 +435,7 @@ static void lf_grow_wheel(lf_state_t* state, double width) {
     const lf_prime_t* cand_prime = lf_prime_at(state, state->num_wheel);
     if (cand_prime == NULL) break;
     if (cand_prime->num_res == 0) {              /* Every m is excluded by cand_prime->prime */
+      state->obstruction = cand_prime->prime;
       state->num_wheel++;
       Safefree(state->res);  state->res = NULL;  state->num_res = 0;
       lf_clear_tables(state);
@@ -456,6 +489,7 @@ static size_t lf_build_tables(lf_state_t* state, double width,
 
   state->num_used = state->num_wheel;
   if (state->num_res == 0) return 0;
+  if (state->num_tabs > LF_MAX_CACHED_TABLES) lf_clear_tables(state);
   cand = width * (double)state->num_res / (double)state->mod;
 
   while (num_tables < LF_MAX_TABLES) {
@@ -483,6 +517,65 @@ static size_t lf_build_tables(lf_state_t* state, double width,
 
 /* ---- scanning ---- */
 
+static int lf_cmp_wide(const void* pa, const void* pb) {
+  lf_wide_t a = *(const lf_wide_t*)pa;
+  lf_wide_t b = *(const lf_wide_t*)pb;
+  return (a < b) ? -1 : (a > b) ? 1 : 0;
+}
+
+/* Collect solutions in [lo_bound, hi_bound] where some form value equals prime.
+ * Uses wrapping UV arithmetic against the window's form value bounds (all in
+ * [2, UV_MAX]) to avoid double-width division. */
+static void lf_find_exceptions_for_prime(lf_run_t* run, uint32_t prime,
+                                         lf_wide_t lo_bound, lf_wide_t hi_bound) {
+  uint32_t j;
+  for (j = 0; j < run->num_forms; j++) {
+    UV coeff_a_uv = (UV)run->forms[j].a;
+    UV coeff_b_uv = (UV)run->forms[j].b;
+    UV abs_a, min_v, max_v, diff;
+    lf_wide_t m;
+
+    if (run->forms[j].a > 0) {
+      abs_a = coeff_a_uv;
+      min_v = coeff_a_uv * (UV)lo_bound + coeff_b_uv;
+      max_v = coeff_a_uv * (UV)hi_bound + coeff_b_uv;
+      if ((UV)prime < min_v || (UV)prime > max_v) continue;
+      diff = (UV)prime - min_v;
+    } else {
+      abs_a = lf_abs(run->forms[j].a);
+      max_v = coeff_a_uv * (UV)lo_bound + coeff_b_uv;
+      min_v = coeff_a_uv * (UV)hi_bound + coeff_b_uv;
+      if ((UV)prime < min_v || (UV)prime > max_v) continue;
+      diff = max_v - (UV)prime;
+    }
+    if (diff % abs_a != 0) continue;
+    m = lo_bound + (lf_wide_t)(diff / abs_a);
+    if (!lf_is_solution(run, (UV)m)) continue;
+    LF_PUSH(run->exc, run->num_exc, run->cap_exc, lf_wide_t, m);
+  }
+}
+
+/* Solutions in [lo_bound, hi_bound] where some form value equals a sieving prime. */
+static void lf_find_exceptions(lf_run_t* run, const lf_state_t* state,
+                               lf_wide_t lo_bound, lf_wide_t hi_bound) {
+  size_t i, n;
+
+  run->num_exc = run->idx_exc = 0;
+  if (state->obstruction) {
+    lf_find_exceptions_for_prime(run, state->obstruction, lo_bound, hi_bound);
+  } else {
+    for (i = 0; i < state->num_used; i++)
+      lf_find_exceptions_for_prime(run, state->seq[i]->prime, lo_bound, hi_bound);
+  }
+  if (run->num_exc > 1) {
+    qsort(run->exc, run->num_exc, sizeof(lf_wide_t), lf_cmp_wide);
+    for (i = 1, n = 1; i < run->num_exc; i++)
+      if (run->exc[i] != run->exc[n - 1])
+        run->exc[n++] = run->exc[i];
+    run->num_exc = n;
+  }
+}
+
 /* First index with arr[i] >= target. */
 static size_t lf_lower(const UV* arr, size_t count, UV target) {
   size_t lo = 0, hi = count;
@@ -500,28 +593,32 @@ static int lf_scan_wheel(lf_run_t* run, const lf_state_t* state, size_t num_tabl
   const UV wheel_mod = state->mod;
   const UV* res = state->res;
   lf_wide_t base = lo_bound - (lf_wide_t)lf_mod(lo_bound, wheel_mod);
-  UV table_rem[LF_MAX_TABLES], table_step[LF_MAX_TABLES];
-  size_t i, j, idx_lo, idx_hi;
+  uint32_t table_rem[LF_MAX_TABLES], table_step[LF_MAX_TABLES];
+  size_t i = (base < lo_bound) ? lf_lower(res, state->num_res, (UV)(lo_bound - base)) : 0;
+  size_t j, idx_hi;
 
   for (j = 0; j < num_tables; j++) {
-    table_rem[j] = lf_mod(base, periods[j]);
-    table_step[j] = wheel_mod % periods[j];
+    table_rem[j] = (uint32_t)lf_mod(base, periods[j]);
+    table_step[j] = (uint32_t)(wheel_mod % periods[j]);
   }
   for (;;) {
     lf_wide_t rem = hi_bound - base;
-    UV base_uv = (UV)base;
+    int last = (rem < (lf_wide_t)wheel_mod);
 
-    idx_lo = (base < lo_bound) ? lf_lower(res, state->num_res, (UV)(lo_bound - base)) : 0;
-    idx_hi = (rem < (lf_wide_t)wheel_mod) ? lf_lower(res, state->num_res, (UV)rem + 1) : state->num_res;
-    for (i = idx_lo; i < idx_hi; i++) {
+    idx_hi = last ? lf_lower(res, state->num_res, (UV)rem + 1) : state->num_res;
+    for (; i < idx_hi; i++) {
       UV wheel_res = res[i];
       for (j = 0; j < num_tables; j++) {
-        UV table_idx = (table_rem[j] + wheel_res) % periods[j];
+        uint32_t table_idx = (uint32_t)((table_rem[j] + wheel_res) % periods[j]);
         if (!((tables[j][table_idx >> 3] >> (table_idx & 7)) & 1)) break;
       }
-      if (j == num_tables && lf_check(run, base_uv + wheel_res)) return 1;
+      if (j == num_tables) {
+        lf_wide_t m = base + (lf_wide_t)wheel_res;
+        if (lf_is_solution(run, (UV)m) && lf_emit(run, m)) return 1;
+      }
     }
-    if (rem < (lf_wide_t)wheel_mod) return 0;
+    if (last) return 0;
+    i = 0;
     base += wheel_mod;
     for (j = 0; j < num_tables; j++) {
       table_rem[j] += table_step[j];
@@ -530,49 +627,46 @@ static int lf_scan_wheel(lf_run_t* run, const lf_state_t* state, size_t num_tabl
   }
 }
 
-/* Sieve [lo_bound, hi_bound], a range where all forms are in [2, UV_MAX].
- * *done is set if no solution can lie above hi_bound. */
+/* Sieve one window [lo_bound, hi_bound] where all forms are in [2, UV_MAX].
+ * *done is set if no solution can lie above hi_bound.  Returns 1 if stopped. */
 static int lf_sieve(lf_run_t* run, lf_state_t* state, lf_wide_t lo_bound, lf_wide_t hi_bound,
                     int* done) {
   uint32_t periods[LF_MAX_TABLES];
   const unsigned char* tables[LF_MAX_TABLES];
   double width = (double)(hi_bound - lo_bound) + 1.0;
-  lf_wide_t low_edge_end = lo_bound - 1, high_edge_start = hi_bound + 1, mid_lo, mid_hi, bound_val;
   UV max_sieve_prime = 0;
   size_t i, num_tables;
-  int has_neg = 0;
 
   lf_grow_wheel(state, width);
   num_tables = lf_build_tables(state, width, periods, tables);
+  lf_find_exceptions(run, state, lo_bound, hi_bound);
+
   for (i = 0; i < state->num_used; i++)
     if (state->seq[i]->prime > max_sieve_prime) max_sieve_prime = state->seq[i]->prime;
-
-  /* Only m with some form value <= max_sieve_prime can equal a sieving prime:
-   * m <= low_edge_end for increasing forms or m >= high_edge_start for decreasing ones. */
-  for (i = 0; i < run->num_forms; i++) {
-    lf_wide_t coeff_a = run->forms[i].a, coeff_b = run->forms[i].b;
-    if (coeff_a > 0) {
-      bound_val = lf_fdiv((lf_wide_t)max_sieve_prime - coeff_b, coeff_a);
-      if (bound_val > low_edge_end) low_edge_end = bound_val;
-    } else {
-      bound_val = lf_cdiv(coeff_b - (lf_wide_t)max_sieve_prime, -coeff_a);
-      if (bound_val < high_edge_start) high_edge_start = bound_val;
-      has_neg = 1;
-    }
-  }
   MPUverbose(1, "linear_forms sieve: res=%lu tables=%lu P=%lu\n",
              (unsigned long)state->num_res, (unsigned long)num_tables,
              (unsigned long)max_sieve_prime);
-  *done = (state->num_res == 0 && low_edge_end <= hi_bound && !has_neg);
 
-  if (low_edge_end >= lo_bound
-      && lf_scan(run, lo_bound, (low_edge_end < hi_bound) ? low_edge_end : hi_bound)) return 1;
-  mid_lo = (low_edge_end + 1 > lo_bound) ? low_edge_end + 1 : lo_bound;
-  mid_hi = (high_edge_start - 1 < hi_bound) ? high_edge_start - 1 : hi_bound;
-  if (state->num_res > 0 && mid_lo <= mid_hi
-      && lf_scan_wheel(run, state, num_tables, periods, tables, mid_lo, mid_hi)) return 1;
-  if (high_edge_start < mid_lo) high_edge_start = mid_lo;
-  if (high_edge_start <= hi_bound && lf_scan(run, high_edge_start, hi_bound)) return 1;
+  if (state->num_res > 0
+      && lf_scan_wheel(run, state, num_tables, periods, tables, lo_bound, hi_bound))
+    return 1;
+  while (!run->stopped && run->idx_exc < run->num_exc)
+    if (lf_report(run, run->exc[run->idx_exc++]))
+      return 1;
+
+  /* If a prime p excludes every m, a solution needs a form value equal to p. */
+  if (state->obstruction) {
+    *done = 1;
+    for (i = 0; i < run->num_forms && *done; i++) {
+      lf_wide_t coeff_a = run->forms[i].a, coeff_b = run->forms[i].b;
+      lf_wide_t obs_m = (coeff_a > 0)
+                      ? lf_fdiv((lf_wide_t)state->obstruction - coeff_b, coeff_a)
+                      : lf_fdiv(coeff_b - (lf_wide_t)state->obstruction, -coeff_a);
+      if (obs_m > hi_bound) *done = 0;
+    }
+  } else {
+    *done = 0;
+  }
   return 0;
 }
 
@@ -625,49 +719,82 @@ static int lf_cmp_form(const void* pa, const void* pb) {
   return 0;
 }
 
-/* Add to `run` the solutions in [lo_bound, hi_bound].  *done is set if there
- * can be no solutions above hi_bound (so a search for the first one can stop). */
-static int lf_search(lf_run_t* run, lf_wide_t lo_bound, lf_wide_t hi_bound, uint32_t num_forms,
-                     const mpu_linear_form_t* forms, lf_state_t** state_ptr, int* done) {
+static void lf_search_sieve(lf_run_t* run, lf_state_t* state,
+                            lf_wide_t lo_bound, lf_wide_t hi_bound,
+                            int incremental, int* done) {
+  const lf_wide_t max_span = (lf_wide_t)1 << (BITS_PER_WORD - 1);
+  lf_wide_t cur_lo = lo_bound, win_end, span = LF_FIRST_WINDOW;
+
+  *done = 0;
+  while (!(*done) && !run->stopped) {
+    int final = 0;
+    if (incremental) {
+      if (hi_bound - cur_lo >= span - 1) {
+        win_end = cur_lo + (span - 1);
+        if (win_end == hi_bound) final = 1;
+      } else {
+        win_end = hi_bound;
+        final = 1;
+      }
+      if (span < max_span) span *= 2;
+    } else {
+      win_end = hi_bound;
+      final = 1;
+    }
+    lf_sieve(run, state, cur_lo, win_end, done);
+    if (final) break;
+    cur_lo = win_end + 1;
+  }
+}
+
+/* Search clamped [lo_bound, hi_bound] where every form lies in [2, UV_MAX].
+ * *done is set if there can be no solutions above hi_bound. */
+static void lf_search(lf_run_t* run, lf_wide_t lo_bound, lf_wide_t hi_bound,
+                      uint32_t num_forms, const mpu_linear_form_t* forms,
+                      int incremental, lf_state_t** state_ptr, int* done) {
   mpu_linear_form_t* active_forms;
   lf_wide_t cand = 0;
   uint32_t i, num_active = 0;
-  int trimmed, have_cand = 0, rc = MPU_LF_OK;
+  int have_cand = 0;
 
   *done = 0;
-  if (num_forms == 0 || run->limit == 0 || lo_bound > hi_bound) return MPU_LF_OK;
-  if (!lf_clamp(num_forms, forms, &lo_bound, &hi_bound, &trimmed)) {
-    if (trimmed) return MPU_LF_OVERFLOW;
-    *done = 1;
-    return MPU_LF_OK;
-  }
-  if (trimmed) return MPU_LF_OVERFLOW;
+  New(0, active_forms, num_forms, mpu_linear_form_t);
 
   /* A constant must be prime.  If g = gcd(a,b) > 1, a*m+b is prime only when
    * it equals g, which happens for at most one m; every other form is then
    * checked at that m. */
-  New(0, active_forms, num_forms, mpu_linear_form_t);
-  for (i = 0; i < num_forms && !have_cand; i++) {
+  for (i = 0; i < num_forms; i++) {
     UV gcd_val;
+    lf_wide_t q;
     if (forms[i].a == 0) {
       if (!is_prime((UV)forms[i].b)) goto none;
       continue;
     }
     gcd_val = gcd_ui(lf_abs(forms[i].a), lf_abs(forms[i].b));
     if (gcd_val == 1) { active_forms[num_active++] = forms[i];  continue; }
-    cand = (lf_wide_t)gcd_val - forms[i].b;
-    if (!is_prime(gcd_val) || cand % forms[i].a != 0) goto none;
-    cand /= forms[i].a;
+    if (!is_prime(gcd_val)) goto none;
+    q = (lf_wide_t)gcd_val - forms[i].b;
+    if (q % forms[i].a != 0) goto none;
+    q /= forms[i].a;
+    if (have_cand && q != cand) goto none;
+    cand = q;
     have_cand = 1;
   }
 
-  run->num_forms = num_forms;
-  run->forms = forms;
   if (have_cand) {
     *done = (cand <= hi_bound);
-    if (cand >= lo_bound && cand <= hi_bound) lf_check(run, (UV)cand);
+    if (cand >= lo_bound && cand <= hi_bound) {
+      uint32_t n = 0;
+      for (i = 0; i < num_forms; i++)
+        if (forms[i].a != 0) active_forms[n++] = forms[i];
+      run->num_forms = n;
+      run->forms = active_forms;
+      if (lf_is_solution(run, (UV)cand)) lf_report(run, cand);
+    }
   } else if (num_active == 0) {
-    lf_scan(run, lo_bound, hi_bound);           /* Only prime constants */
+    lf_wide_t m;
+    for (m = lo_bound; m <= hi_bound; m++)
+      if (lf_report(run, m)) break;
   } else {
     uint32_t uniq = 1;
     qsort(active_forms, num_active, sizeof(mpu_linear_form_t), lf_cmp_form);
@@ -676,25 +803,26 @@ static int lf_search(lf_run_t* run, lf_wide_t lo_bound, lf_wide_t hi_bound, uint
         active_forms[uniq++] = active_forms[i];
     run->num_forms = num_active = uniq;
     run->forms = active_forms;
-    if (hi_bound - lo_bound < LF_TINY_WIDTH)
+    if (hi_bound - lo_bound < LF_TINY_WIDTH) {
       lf_scan(run, lo_bound, hi_bound);
-    else
-      lf_sieve(run, lf_acquire(state_ptr, num_active, active_forms), lo_bound, hi_bound, done);
+    } else {
+      lf_search_sieve(run, lf_acquire(state_ptr, num_active, active_forms),
+                      lo_bound, hi_bound, incremental, done);
+    }
   }
   Safefree(active_forms);
-  return rc;
+  return;
 
 none:
   *done = 1;
   Safefree(active_forms);
-  return rc;
 }
 
 static UV* lf_collect(lf_wide_t lo_bound, lf_wide_t hi_bound, uint32_t num_forms,
                       const mpu_linear_form_t* forms, UV limit, UV* numret, int* status) {
   lf_run_t run;
   lf_state_t* state;
-  int rc, done;
+  int trimmed, incremental, done;
 
   if (numret == NULL || (num_forms > 0 && forms == NULL)) {
     if (numret != NULL) *numret = 0;
@@ -702,16 +830,37 @@ static UV* lf_collect(lf_wide_t lo_bound, lf_wide_t hi_bound, uint32_t num_forms
     return NULL;
   }
   lf_run_init(&run, num_forms, limit);
-  state = lf_cache_take();
-  rc = lf_search(&run, lo_bound, hi_bound, num_forms, forms, &state, &done);
-  lf_cache_put(state);
-  Safefree(run.vals);
-  if (rc < 0) {
-    Safefree(run.list);
+  if (num_forms == 0 || limit == 0 || lo_bound > hi_bound) {
+    lf_run_clear_scratch(&run);
     *numret = 0;
-    if (status != NULL) *status = rc;
+    if (status != NULL) *status = MPU_LF_OK;
+    return run.list;
+  }
+  if (!lf_clamp(num_forms, forms, &lo_bound, &hi_bound, &trimmed)) {
+    lf_run_clear_scratch(&run);
+    if (trimmed) {
+      Safefree(run.list);
+      *numret = 0;
+      if (status != NULL) *status = MPU_LF_OVERFLOW;
+      return NULL;
+    }
+    *numret = 0;
+    if (status != NULL) *status = MPU_LF_OK;
+    return run.list;
+  }
+  if (trimmed) {
+    Safefree(run.list);
+    lf_run_clear_scratch(&run);
+    *numret = 0;
+    if (status != NULL) *status = MPU_LF_OVERFLOW;
     return NULL;
   }
+
+  incremental = (limit != UV_MAX && (lf_wide_t)limit <= hi_bound - lo_bound);
+  state = lf_cache_take();
+  lf_search(&run, lo_bound, hi_bound, num_forms, forms, incremental, &state, &done);
+  lf_cache_put(state);
+  lf_run_clear_scratch(&run);
   *numret = (UV)run.count;
   if (status != NULL) *status = run.stopped ? MPU_LF_STOPPED : MPU_LF_OK;
   return run.list;
@@ -727,39 +876,31 @@ UV* sieve_linear_forms_uv(UV beg, UV end, uint32_t num_forms, const mpu_linear_f
   return lf_collect(beg, end, num_forms, forms, limit, numret, status);
 }
 
-/* Search windows of doubling width so the wheel is reused. */
+/* Search windows of doubling width so the wheel is sized only as needed. */
 int find_first_linear_form_prime(IV start, uint32_t num_forms, const mpu_linear_form_t* forms,
                                  IV* result) {
-  const lf_wide_t max_span = (lf_wide_t)1 << (BITS_PER_WORD - 2);
   lf_run_t run;
   lf_state_t* state;
-  lf_wide_t cur_lo = start, cur_hi = (lf_wide_t)IV_MAX, max_end, win_end, span = 1023;
+  lf_wide_t cur_lo = start, cur_hi = (lf_wide_t)IV_MAX;
   int trimmed, rc, done;
 
   if (result == NULL || (num_forms > 0 && forms == NULL)) return MPU_LF_BADARG;
   if (num_forms == 0) { *result = start;  return MPU_LF_OK; }
   if (!lf_clamp(num_forms, forms, &cur_lo, &cur_hi, &trimmed))
     return trimmed ? MPU_LF_OVERFLOW : MPU_LF_NONE;
-  max_end = cur_hi;
 
   lf_run_init(&run, num_forms, 1);
   state = lf_cache_take();
-  for (;;) {
-    win_end = (max_end - cur_lo > span) ? cur_lo + span : max_end;
-    rc = lf_search(&run, cur_lo, win_end, num_forms, forms, &state, &done);
-    if (rc < 0) break;
-    if (run.count > 0)    { *result = (IV)run.list[0];  rc = MPU_LF_OK;  break; }
-    if (done)             { rc = MPU_LF_NONE;  break; }
-    if (win_end == max_end) {
-      rc = (trimmed || max_end == (lf_wide_t)IV_MAX) ? MPU_LF_OVERFLOW : MPU_LF_NONE;
-      break;
-    }
-    cur_lo = win_end + 1;
-    if (span < max_span) span = 2 * span + 1;
-  }
+  lf_search(&run, cur_lo, cur_hi, num_forms, forms, 1, &state, &done);
   lf_cache_put(state);
+
+  if (run.count > 0)                                     { *result = (IV)run.list[0];  rc = MPU_LF_OK; }
+  else if (done)                                         { rc = MPU_LF_NONE; }
+  else if (trimmed || cur_hi == (lf_wide_t)IV_MAX)       { rc = MPU_LF_OVERFLOW; }
+  else                                                   { rc = MPU_LF_NONE; }
+
   Safefree(run.list);
-  Safefree(run.vals);
+  lf_run_clear_scratch(&run);
   return rc;
 }
 

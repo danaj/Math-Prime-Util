@@ -7,11 +7,17 @@ use Math::Prime::Util qw/sieve_linear_forms
                          is_prime is_prob_prime
                          addint subint mulint muladdint powint cmpint
                          vecprod/;
+require Math::Prime::Util::PP;
 
 sub strs { [ map { "$_" } @_ ] }
 
 sub brute_small {
   my($lo,$hi,$forms) = @_;
+
+  # Compute with the PP algorithm
+  return [Math::Prime::Util::PP::sieve_linear_forms($lo, $hi, $forms)];
+
+  # Brute-force (slow)
   my @out;
   M: for my $m ($lo .. $hi) {
     for my $f (@$forms) {
