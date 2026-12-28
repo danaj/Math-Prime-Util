@@ -1855,7 +1855,8 @@ In scalar context, returns the number of values that would be returned.
 
 The XS code uses a CRT wheel plus bit-table sieve, and applies when the
 arguments are native integers and the form values fit in 64 bits (32 bits
-on 32-bit Perl).  Other inputs use a much slower Perl sieve.
+on 32-bit Perl).  Other inputs use L<Math::Prime::Util::GMP> (0.55 or later)
+if available, and otherwise a much slower Perl sieve.
 For form values under C<2^64> the results are definitely prime, and above
 that they are BPSW probable primes (no counterexamples known).
 

@@ -207,6 +207,9 @@ static const gmp_info_t gmp_info[] = {
   {               "allsqrtmod", 54, 0xFF, R_BIGINT },
   {               "allrootmod", 54, 0xFF, R_BIGINT },
 
+  {       "sieve_linear_forms", 55, 0xFF, R_BIGINT },
+  {  "sieve_linear_forms_next", 55, 1, R_BIGINT },
+
   {        "is_primitive_root", 36, 1, R_BOOL },
   {             "is_semiprime", 42, 1, R_BOOL },
   {                "is_square", 47, 1, R_BOOL },
