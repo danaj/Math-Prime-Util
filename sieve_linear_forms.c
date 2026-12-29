@@ -25,9 +25,14 @@
  *  4. Survivors are tested with BPSW: Euler-Plumb for every form, then
  *     Lucas for every form (as in sieve_cluster.c).
  *
+ *  5. Between the tables and the primality tests, a few hundred more primes
+ *     (the next in rank order, up to LF_FILTER_MAX_PRIME) reject a candidate
+ *     by one reduction of m and a bit lookup each, independent of the number
+ *     of forms.  Testing a candidate costs far more than this.
+ *
  * The sieve removes m whose form value is a sieving prime p, yet that value is
  * itself prime.  Those m = (p - b_i)/a_i are few, so they are tested
- * separately and merged into the output.
+ * separately (for the filter primes as well) and merged into the output.
  *
  * Limited searches and find_first_linear_form_prime() scan in doubling windows
  * so the wheel is sized only for what is needed; the sieve state is cached
@@ -42,9 +47,11 @@
 
 #if (BITS_PER_WORD == 32 && HAVE_UINT64)
   typedef int64_t lf_wide_t;
+  typedef uint64_t lf_uwide_t;
 #  define LF_HAVE_WIDE 1
 #elif (BITS_PER_WORD == 64 && HAVE_UINT128)
   typedef int128_t lf_wide_t;
+  typedef uint128_t lf_uwide_t;
 #  define LF_HAVE_WIDE 1
 #else
 #  define LF_HAVE_WIDE 0
@@ -90,6 +97,11 @@ void sieve_linear_forms_clear_cache(void) { }
 #define LF_TINY_WIDTH        24                              /* Scan directly */
 #define LF_FIRST_WINDOW      1024
 #define LF_MAXSMALL          997
+#define LF_FILTER_MAX_PRIME  1200    /* Second-stage filter: largest prime, */
+#define LF_FILTER_MAX        192     /*   most primes, */
+#define LF_FILTER_MIN_CAND   256     /*   fewest expected candidates, and */
+#define LF_FILTER_MIN_FRAC   100     /*   a prime must remove 1/this of them */
+#define LF_WHEEL_WORK_SCALE  0.25    /* Cost of a wheel residue relative to a visit */
 
 #define LF_UMAX  ((lf_wide_t)UV_MAX)
 
@@ -124,10 +136,20 @@ static UV lf_mod_iv(IV x, UV prime) {
 
 /* ---- the run: forms to test, and the results so far ---- */
 
+typedef struct lf_filt_s {
+  UV magic;               /* floor(UV_MAX / q) */
+  uint32_t q, lo_mod;     /* prime, and (window low) mod q */
+  const uint64_t* bits;   /* bit r set iff m == r (mod q) makes some form divisible by q */
+} lf_filt_t;
+
 typedef struct {
   uint32_t num_forms;
   const mpu_linear_form_t* forms;   /* canonical, ascending: tested last to first */
   UV* vals;                         /* scratch for the form values */
+  struct lf_filt_s* filt;           /* second-stage residue filters */
+  size_t nfilt;
+  UV filt_lo;
+  int filt_on;
   lf_wide_t* exc;                   /* solutions the sieve cannot see */
   size_t num_exc, idx_exc, cap_exc;
   UV* list;
@@ -139,6 +161,7 @@ typedef struct {
 static void lf_run_init(lf_run_t* run, uint32_t num_forms, UV limit) {
   run->num_forms = 0;  run->forms = NULL;
   run->exc = NULL;     run->num_exc = run->idx_exc = run->cap_exc = 0;
+  run->filt = NULL;    run->nfilt = 0;  run->filt_lo = 0;  run->filt_on = 0;
   run->count = 0;      run->cap = 64;  run->limit = limit;  run->stopped = 0;
   New(0, run->list, run->cap, UV);
   New(0, run->vals, (num_forms > 0) ? num_forms : 1, UV);
@@ -147,6 +170,8 @@ static void lf_run_init(lf_run_t* run, uint32_t num_forms, UV limit) {
 static void lf_run_clear_scratch(lf_run_t* run) {
   Safefree(run->exc);
   Safefree(run->vals);
+  Safefree(run->filt);
+  run->filt = NULL;  run->nfilt = 0;
   run->exc = NULL;
   run->vals = NULL;
 }
@@ -157,8 +182,23 @@ static int lf_pass1(UV val) {
 }
 
 /* Test m (all form values must lie in [2, UV_MAX]).  Returns 1 if all are prime. */
+static int lf_filter_rejects(const lf_run_t* run, UV m) {
+  const UV d = m - run->filt_lo;      /* window offset, exact in wrapping UV */
+  size_t j;
+  for (j = 0; j < run->nfilt; j++) {
+    const lf_filt_t* f = &run->filt[j];
+    UV r = d - (UV)(((lf_uwide_t)d * f->magic) >> BITS_PER_WORD) * f->q;
+    if (r >= f->q) r -= f->q;
+    r += f->lo_mod;
+    if (r >= f->q) r -= f->q;
+    if ((f->bits[r >> 6] >> (r & 63)) & 1) return 1;
+  }
+  return 0;
+}
+
 static int lf_is_solution(lf_run_t* run, UV m) {
   uint32_t i;
+  if (run->filt_on && lf_filter_rejects(run, m)) return 0;
   for (i = run->num_forms; i-- > 0; ) {
     run->vals[i] = (UV)run->forms[i].a * m + (UV)run->forms[i].b;
     if (!lf_pass1(run->vals[i])) return 0;
@@ -269,6 +309,10 @@ typedef struct {
   uint32_t obstruction;       /* A prime that excludes every residue, or 0 */
   lf_table_t* tabs;           /* Tables built for the current wheel */
   size_t num_tabs, cap_tabs;
+  struct lf_filt_s* filt;     /* Second-stage filters for seq[filt_first ..] */
+  uint64_t* filt_bits;
+  size_t nfilt, filt_first;
+  int filt_valid;
 } lf_state_t;
 
 static void lf_clear_tables(lf_state_t* state) {
@@ -290,6 +334,7 @@ static void lf_state_free(lf_state_t* state) {
   lf_clear_tables(state);
   Safefree(state->ready);  Safefree(state->seq);  Safefree(state->tabs);
   Safefree(state->res);    Safefree(state->forms);
+  Safefree(state->filt);   Safefree(state->filt_bits);
   Safefree(state);
 }
 
@@ -429,7 +474,7 @@ static void lf_wheel_extend(lf_state_t* state, const lf_prime_t* cand_prime) {
 /* Add the best primes to the wheel while the candidates saved outweigh the
  * cost of a bigger wheel. */
 static void lf_grow_wheel(lf_state_t* state, double width) {
-  const double work = (state->num_forms >= 8) ? 16.0 + state->num_forms : 15.0;
+  const double work = LF_WHEEL_WORK_SCALE * ((state->num_forms >= 8) ? 16.0 + state->num_forms : 15.0);
 
   while (state->num_res > 0) {
     const lf_prime_t* cand_prime = lf_prime_at(state, state->num_wheel);
@@ -555,6 +600,59 @@ static void lf_find_exceptions_for_prime(lf_run_t* run, uint32_t prime,
   }
 }
 
+/* Second stage: the next primes in rank order, applied to each candidate m by
+ * one reduction and a bit lookup (independent of the number of forms). */
+static void lf_build_filter(lf_run_t* run, lf_state_t* state, lf_wide_t lo_bound, double cand) {
+  size_t t;
+
+  run->nfilt = 0;
+  if (state->num_res == 0 || cand < LF_FILTER_MIN_CAND) return;
+  if (!state->filt_valid || state->filt_first != state->num_used) {
+    size_t nf = 0, nwords = 0;
+    const lf_prime_t* e;
+    uint64_t* bits;
+
+    Safefree(state->filt);  Safefree(state->filt_bits);
+    state->filt = NULL;  state->filt_bits = NULL;  state->nfilt = 0;
+    state->filt_first = state->num_used;  state->filt_valid = 1;
+    while (nf < LF_FILTER_MAX && (e = lf_prime_at(state, state->num_used + nf)) != NULL) {
+      if (e->prime > LF_FILTER_MAX_PRIME || e->num_res == 0
+          || (e->prime - e->num_res) * LF_FILTER_MIN_FRAC < e->prime) break;
+      nwords += (e->prime + 63) >> 6;
+      nf++;
+    }
+    if (nf > 0) {
+      New(0, state->filt, nf, lf_filt_t);
+      Newz(0, state->filt_bits, nwords, uint64_t);
+      bits = state->filt_bits;
+      for (t = 0; t < nf; t++) {
+        uint32_t r, j = 0, q;
+        e = state->seq[state->num_used + t];
+        q = e->prime;
+        for (r = 0; r < q; r++) {                       /* forbidden = not admissible */
+          if (j < e->num_res && e->res[j] == r) { j++;  continue; }
+          bits[r >> 6] |= (uint64_t)1 << (r & 63);
+        }
+        state->filt[t].magic = UV_MAX / q;
+        state->filt[t].q = q;
+        state->filt[t].bits = bits;
+        bits += (q + 63) >> 6;
+      }
+      state->nfilt = nf;
+    }
+  }
+  if (state->nfilt == 0) return;
+  /* The window-dependent part is a private copy so the cached one stays valid. */
+  Safefree(run->filt);                    /* sized for this window's filter, which may differ */
+  New(0, run->filt, state->nfilt, lf_filt_t);
+  for (t = 0; t < state->nfilt; t++) {
+    run->filt[t] = state->filt[t];
+    run->filt[t].lo_mod = (uint32_t)lf_mod(lo_bound, state->filt[t].q);
+  }
+  run->nfilt = state->nfilt;
+  run->filt_lo = (UV)lo_bound;
+}
+
 /* Solutions in [lo_bound, hi_bound] where some form value equals a sieving prime. */
 static void lf_find_exceptions(lf_run_t* run, const lf_state_t* state,
                                lf_wide_t lo_bound, lf_wide_t hi_bound) {
@@ -564,7 +662,7 @@ static void lf_find_exceptions(lf_run_t* run, const lf_state_t* state,
   if (state->obstruction) {
     lf_find_exceptions_for_prime(run, state->obstruction, lo_bound, hi_bound);
   } else {
-    for (i = 0; i < state->num_used; i++)
+    for (i = 0; i < state->num_used + run->nfilt; i++)
       lf_find_exceptions_for_prime(run, state->seq[i]->prime, lo_bound, hi_bound);
   }
   if (run->num_exc > 1) {
@@ -594,6 +692,8 @@ static int lf_scan_wheel(lf_run_t* run, const lf_state_t* state, size_t num_tabl
   const UV* res = state->res;
   lf_wide_t base = lo_bound - (lf_wide_t)lf_mod(lo_bound, wheel_mod);
   uint32_t table_rem[LF_MAX_TABLES], table_step[LF_MAX_TABLES];
+  uint32_t table_cur[LF_MAX_TABLES];
+  UV table_last[LF_MAX_TABLES];
   size_t i = (base < lo_bound) ? lf_lower(res, state->num_res, (UV)(lo_bound - base)) : 0;
   size_t j, idx_hi;
 
@@ -605,12 +705,20 @@ static int lf_scan_wheel(lf_run_t* run, const lf_state_t* state, size_t num_tabl
     lf_wide_t rem = hi_bound - base;
     int last = (rem < (lf_wide_t)wheel_mod);
 
+    /* Residues ascend, so each table's index advances by the gap since it was
+     * last consulted: an add and a conditional subtract, not a division. */
+    for (j = 0; j < num_tables; j++) { table_cur[j] = table_rem[j];  table_last[j] = 0; }
     idx_hi = last ? lf_lower(res, state->num_res, (UV)rem + 1) : state->num_res;
     for (; i < idx_hi; i++) {
       UV wheel_res = res[i];
       for (j = 0; j < num_tables; j++) {
-        uint32_t table_idx = (uint32_t)((table_rem[j] + wheel_res) % periods[j]);
-        if (!((tables[j][table_idx >> 3] >> (table_idx & 7)) & 1)) break;
+        UV gap = wheel_res - table_last[j];
+        uint32_t period = periods[j], idx;
+        if (gap >= period) gap %= period;
+        idx = table_cur[j] + (uint32_t)gap;
+        if (idx >= period) idx -= period;
+        table_cur[j] = idx;  table_last[j] = wheel_res;
+        if (!((tables[j][idx >> 3] >> (idx & 7)) & 1)) break;
       }
       if (j == num_tables) {
         lf_wide_t m = base + (lf_wide_t)wheel_res;
@@ -639,6 +747,7 @@ static int lf_sieve(lf_run_t* run, lf_state_t* state, lf_wide_t lo_bound, lf_wid
 
   lf_grow_wheel(state, width);
   num_tables = lf_build_tables(state, width, periods, tables);
+  lf_build_filter(run, state, lo_bound, (state->num_res > 0) ? width * (double)state->num_res / (double)state->mod : 0.0);
   lf_find_exceptions(run, state, lo_bound, hi_bound);
 
   for (i = 0; i < state->num_used; i++)
@@ -647,9 +756,11 @@ static int lf_sieve(lf_run_t* run, lf_state_t* state, lf_wide_t lo_bound, lf_wid
              (unsigned long)state->num_res, (unsigned long)num_tables,
              (unsigned long)max_sieve_prime);
 
+  run->filt_on = 1;
   if (state->num_res > 0
       && lf_scan_wheel(run, state, num_tables, periods, tables, lo_bound, hi_bound))
-    return 1;
+    { run->filt_on = 0; return 1; }
+  run->filt_on = 0;
   while (!run->stopped && run->idx_exc < run->num_exc)
     if (lf_report(run, run->exc[run->idx_exc++]))
       return 1;
