@@ -7480,15 +7480,12 @@ C<-infinity>.
 For non-BigFloat inputs, the result should be accurate to at least 14
 digits.
 
-For BigFloat inputs, full accuracy and performance is obtained
-only if L<Math::Prime::Util::GMP> is installed.
-If this module is not available, then other methods are used and give
-at least 14 digits of accuracy:
-continued fractions (C<< x < -1 >>),
-rational Chebyshev approximation (C<< -1 < x < 0 >>),
-a convergent series (small positive C<x>),
-or an asymptotic divergent series (large positive C<x>).
-The accuracy() setting of the input is used to determine the output accuracy.
+For BigFloat inputs, the input's C<accuracy()> setting determines the
+requested number of significant digits.  The pure Perl implementation
+uses a convergent series or, for sufficiently large C<abs(x)> at the
+requested accuracy, an asymptotic series.  It uses extra working digits
+without changing the input.  L<Math::Prime::Util::GMP> is recommended
+for high precision calculations.
 
 =head2 LogarithmicIntegral
 
@@ -7506,12 +7503,16 @@ defined as C<Li(x) = li(x) - li(2)>, equivalently as the integral from 2 to
 C<x>.  Notation for these functions varies, so it is important to check which
 exact definition is being used.
 
-For non-BigFloat objects, the result should be accurate to at least 14
-digits.
+For native inputs, the result should be accurate to at least 14 digits.
 
-For BigFloat inputs, full accuracy and performance is obtained
-only if L<Math::Prime::Util::GMP> is installed.
-The accuracy() setting of the input is used to determine the output accuracy.
+For BigFloat and BigRat inputs and for BigInt inputs outside the native
+integer range, both the pure Perl and GMP implementations honor the
+input's C<accuracy()> setting.  If no accuracy is set, they use at least
+as many significant digits as the integer part of C<x>.
+
+The pure Perl implementation evaluates C<li(x) = Ei(log(x))> using
+L</ExponentialIntegral>.  L<Math::Prime::Util::GMP> can substantially
+speed up high precision calculations.
 
 =head2 RiemannZeta
 

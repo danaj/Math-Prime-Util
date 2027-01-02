@@ -39,6 +39,11 @@ Revision history for Perl module Math::Prime::Util
       their precision.  Remove the 1000-term limit from the PP
       logarithmic integral's asymptotic series.
 
+    - Fix PP LogarithmicIntegral and ExponentialIntegral for BigFloat
+      inputs.  Respect the requested accuracy without modifying the
+      argument, handle very small inputs, and select the series based
+      on both the argument and the requested precision.
+
     [FUNCTIONALITY AND PERFORMANCE]
 
     - Use the small prime count table for XS bounds and approximations.

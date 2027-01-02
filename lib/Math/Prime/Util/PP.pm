@@ -4237,22 +4237,7 @@ sub _li_bigfloat_value {
     return (_upgrade_to_float(Math::Prime::Util::GMP::li("$x", $workacc), $workacc), $logx);
   }
 
-  # The asymptotic Li series cannot distinguish adjacent large integers.
-  # This convergent Ei(log(x)) series is slower, but gives the needed digits.
-  my $places = $workacc - length("$x");
-  my $tol = Math::BigFloat->new("1e-$places", $workacc);
-  my $fact_n = Math::BigFloat->new(1, $workacc);
-  my $sum = Math::BigFloat->new(0, $workacc);
-  for (my $k = 1; ; $k++) {
-    $fact_n->bmul($logx)->bdiv($k, $workacc);
-    my $term = $fact_n->copy->bdiv($k, $workacc);
-    $sum->badd($term);
-    last if $term < $tol;
-  }
-  $sum->badd(Math::BigFloat->new(_Euler($workacc), $workacc));
-  # log(log(x)) only contributes to the low digits.
-  $sum->badd(_log_bigfloat($logx, $places + 5), $workacc);
-  return ($sum, $logx);
+  return (_ei_bigfloat($logx, $workacc, $x), $logx);
 }
 
 sub inverse_li {
@@ -4458,14 +4443,6 @@ sub prime_count_approx {
   Mtoint($result+0.5);
 }
 
-# Early 0.55 development builds predate both the optional RH argument
-# and the extra working precision in riemannr.  They have a unary prototype.
-sub _has_gmp_055_reals {
-  my $v = $Math::Prime::Util::_GMPfunc{$_[0]} || 0;
-  return $v > 55 || ($v == 55 &&
-         (prototype(\&Math::Prime::Util::GMP::prime_count_upper) || '') eq '$;$');
-}
-
 # Inclusive endpoints.  Use exact decimal strings for bigint comparisons.
 use constant _DUSART_PC_LIMIT   => '1'    . ('0' x 20);
 use constant _JOHNSTON_PC_LIMIT => '1101' . ('0' x 23);
@@ -4473,8 +4450,8 @@ use constant _JOHNSTON_PC_LIMIT => '1101' . ('0' x 23);
 sub _prime_count_rh {
   my($x, $upper) = @_;
   my $name = $upper ? 'prime_count_upper' : 'prime_count_lower';
-  if (_has_gmp_055_reals($name)) {
-    # A coderef also lets this file compile with the older unary prototypes.
+  if (($Math::Prime::Util::_GMPfunc{$name} || 0) >= 55) {
+    # Use a coderef so this compiles with the unary prototypes in GMP <= 0.54.
     my $bound = Math::Prime::Util::GMP->can($name);
     return maybetobigint($bound->($x, 1));
   }
@@ -12071,33 +12048,126 @@ sub ramanujan_tau {
   Mvecprod(map { _taupower($_->[0],$_->[1]) } Mfactor_exp($n));
 }
 
+my $_euler_cache;
+_register_free_sub(sub { undef $_euler_cache });
 sub _Euler {
- my($dig) = @_;
- return Math::Prime::Util::GMP::Euler($dig)
-   if $dig > 70 && $Math::Prime::Util::_GMPfunc{"Euler"};
- '0.57721566490153286060651209008240243104215933593992359880576723488486772677766467';
+  my($dig) = @_;
+  return '0.57721566490153286060651209008240243104215933593992359880576723488486772677766467'
+    if $dig <= 80;
+  return Math::Prime::Util::GMP::Euler($dig) if $Math::Prime::Util::_GMPfunc{"Euler"};
+  return $_euler_cache if defined $_euler_cache && length($_euler_cache) >= $dig+2;
+
+  # Brent and McMillan B1, as in MPU::GMP.  The error is O(exp(-4n)).
+  my $acc = $dig + 8;
+  my $n = int(2 + $acc * log(10)/4);
+  my $a = Math::BigFloat->new($n)->blog(undef,$acc)->bneg;
+  my $b = Math::BigFloat->new(1,$acc);
+  my($u,$v) = ($a->copy, $b->copy);
+  for my $k (1 .. 4*$n) {
+    $b->bmul($n*$n)->bdiv($k*$k, $acc);
+    $a->bmul($n*$n)->bdiv($k, $acc)->badd($b)->bdiv($k, $acc);
+    $u->badd($a);
+    $v->badd($b);
+  }
+  $_euler_cache = $u->bdiv($v, $acc)->bround($dig+2)->bstr;
 }
-sub _Li2 {
- my($dig) = @_;
- return Math::Prime::Util::GMP::li(2,$dig)
-   if $dig > 70 && $Math::Prime::Util::_GMPfunc{"li"};
- '1.04516378011749278484458888919461313652261557815120157583290914407501320521';
+
+# Evaluate Ei(t).  For li(x) we already know exp(t) = x, even when x is
+# outside the native floating-point range.  The caller supplies guard digits.
+sub _ei_bigfloat {
+  my($t, $acc, $x) = @_;
+  my $sum = Math::BigFloat->new(0, $acc);
+
+  # The least term of sum k!/t^k is near k = |t|.  Only use this series
+  # when the terms reach the requested precision well before then.
+  if (abs($t) > 3*$acc) {
+    my $inv = Math::BigFloat->bone->bdiv($t, $acc);
+    my $term = Math::BigFloat->new(1, $acc);
+    my $tol = Math::BigFloat->new("1e-$acc");
+    $sum->bone;
+    for (my $k = 1; ; $k++) {
+      $term->bmul($k)->bmul($inv);
+      $sum->badd($term);
+      last if $term->bacmp($tol) <= 0;
+    }
+    unless (defined $x) {
+      # Some versions of bexp form an enormous power before rounding.
+      # Halve to a small argument, allowing for error in the squarings.
+      my $work = $acc + length($t->mantissa) + $t->exponent->numify;
+      my $k = 0;
+      $x = $t->copy;
+      while (abs($x) > 1) {
+        $x->bmul('0.5', $work);
+        ++$k;
+      }
+      $x->bexp($work);
+      $x->bmul($x, $work) for 1 .. $k;
+    }
+    return $sum->bmul($inv)->bmul($x, $acc);
+  }
+
+  # Ei(t) = Euler + log|t| + sum t^k/(k k!).  For t < 0 the absolute
+  # terms grow as exp(-t) but the result is of order exp(t)/|t|.
+  # Only the low digits of a large positive result need Euler and log.
+  my $shift = int($t->numify / log(10));
+  my $places = $acc - $shift;
+  $places = 10 if $places < 10;
+  my $work = $shift < 0 ? $acc - 2*$shift : $acc;
+  my $tol = Math::BigFloat->new("1e-$places");
+  my $fact = Math::BigFloat->new(1, $work);
+  for (my $k = 1; ; $k++) {
+    $fact->bmul($t, $work)->bdiv($k, $work);
+    my $term = $fact->copy->bdiv($k, $work);
+    $sum->badd($term, $work);
+    last if $term->bacmp($tol) <= 0;
+  }
+  $sum->badd(_Euler($places), $work);
+  $sum->badd($t->copy->babs->blog(undef,$places), $work);
+  return $sum;
 }
 
-sub ExponentialIntegral {
-  my($x) = @_;
-  return - MPU_INFINITY if $x == 0;
-  return 0              if $x == - MPU_INFINITY;
-  return MPU_INFINITY   if $x == MPU_INFINITY;
+# By default li keeps enough digits for the integer part of x.  Determine
+# this on the original input, before rounding a rational to a BigFloat.
+sub _integral_digits {
+  my($x,$li) = @_;
+  my $digits = _find_big_acc($x);
+  return $digits unless $li && !$x->accuracy && $x > 1;
 
-  # We are going to ignore bignum, as it's:
-  #   1) unclear what we should do different
-  #   2) hard to tell if it's active in scope
-  # We do have to care in regards to giving correct results.  But we're not
-  # going to actively promote things based on it.
+  my $len = ref($x) eq 'Math::BigFloat'
+          ? length($x->mantissa) + $x->exponent->numify
+          : length($x->as_int);
+  return $len > $digits ? $len : $digits;
+}
 
-  if ($Math::Prime::Util::_GMPfunc{"ei"}) {
-    my $r = _try_real_gmp_func(\&Math::Prime::Util::GMP::ei, $x<100?0.49:0.53, $x);
+sub _integral {
+  my($x,$li) = @_;
+  my $digits;
+  if (ref($x) eq 'Math::BigRat') {
+    $digits = _integral_digits($x,$li);
+    # Don't round the numerator or denominator before division.  Allow
+    # extra digits for rationals close to 1, where li diverges.
+    local $Math::BigFloat::accuracy = undef;
+    local $Math::BigFloat::precision = undef;
+    $x = $x->as_float($digits + 8 + length($x->denominator));
+  } elsif (ref($x) eq 'Math::BigInt' && ($x->accuracy || ($li && $x > INTMAX))) {
+    $digits = _integral_digits($x,$li);
+    $x = _upgrade_to_float("$x", $digits);
+  }
+
+  # Pre-0.53 GMP can underflow its precision counter for large results.
+  # Older versions also lose significant digits for small results.
+  my $name = $li ? 'li' : 'ei';
+  my $minver = ($li || $x >= 100) ? 53 : 49;
+  my $gmpver = $Math::Prime::Util::_GMPfunc{$name} || 0;
+  if ($gmpver >= $minver && ($gmpver >= 55 || $x >= ($li ? 2 : 1))) {
+    my $func = Math::Prime::Util::GMP->can($name);
+    if (ref($x) eq 'Math::BigFloat') {
+      $digits ||= _integral_digits($x,$li);
+      # Leave the final rounding to BigFloat with older GMP versions.
+      my $work = $gmpver >= 55 ? $digits : $digits + 8;
+      return _upgrade_to_float($func->($x->bsstr, $work), $digits);
+    }
+    my $r = _try_real_gmp_func($func, $minver/100, $x);
     return $r if defined $r;
   }
 
@@ -12105,7 +12175,29 @@ sub ExponentialIntegral {
     $x = $x <= INTMAX && $x >= INTMIN ? _bigint_to_int($x)
                                       : _upgrade_to_float("$x");
   }
+  if (!ref($x)) {
+    return 1.045163780117492784844588889194613136522615578151 if $li && $x == 2;
+    return $li ? _ei_native(log($x), $x) : _ei_native($x);
+  }
 
+  $digits ||= _integral_digits($x,$li);
+  local $Math::BigFloat::accuracy = undef;
+  local $Math::BigFloat::precision = undef;
+
+  # Work on an unrounded copy.
+  $x = Math::BigFloat->new($x->bsstr);
+  my $work = $digits + 8 + length($digits);
+  # Preserve small differences from 1 and from the positive zeros.
+  if ($li ? (($x > 0.99 && $x < 1.01) || ($x > 1.45 && $x < 1.46))
+          : ($x > 0.37 && $x < 0.38)) {
+    $work += length($x->mantissa);
+  }
+  my $t = $li ? $x->copy->blog(undef,$work) : $x;
+  return _ei_bigfloat($t, $work, $li ? $x : undef)->bround($digits);
+}
+
+sub _ei_native {
+  my($x,$expx) = @_;
   my $tol = 1e-16;
   my $sum = 0.0;
   my($y, $t);
@@ -12116,7 +12208,7 @@ sub ExponentialIntegral {
     # Continued fraction
     my $lc = 0;
     my $ld = 1 / (1 - $x);
-    $val = $ld * (-exp($x));
+    $val = -$ld * (defined $expx ? $expx : exp($x));
     for my $n (1 .. 100000) {
       $lc = 1 / (2*$n + 1 - $x - $n*$n*$lc);
       $ld = 1 / (2*$n + 1 - $x - $n*$n*$ld);
@@ -12171,103 +12263,32 @@ sub ExponentialIntegral {
         last;
       }
     }
-    $val = ($x < 700) ? exp($x) * $invx * $sum
-                      : exp($x-log($x)) * $sum;
+    $val = defined $expx ? $expx * ($invx * $sum)
+         : ($x < 700)    ? exp($x) * $invx * $sum
+                         : exp($x-log($x)) * $sum;
   }
   $val;
 }
 
+sub ExponentialIntegral {
+  my($x) = @_;
+  return $x             if $x != $x;
+  return - MPU_INFINITY if $x == 0;
+  return 0              if $x == - MPU_INFINITY;
+  return MPU_INFINITY   if $x == MPU_INFINITY;
+
+  return _integral($x,0);
+}
+
 sub LogarithmicIntegral {
   my($x) = @_;
+  return $x             if $x != $x;
   return 0              if $x == 0;
   return - MPU_INFINITY if $x == 1;
   return MPU_INFINITY   if $x == MPU_INFINITY;
   croak "LogarithmicIntegral: x must be > 0" if $x <= 0;
 
-  if ($Math::Prime::Util::_GMPfunc{"li"}) {
-    # Pre-0.53 can underflow its precision counter for large results.
-    my $r = _try_real_gmp_func(\&Math::Prime::Util::GMP::li, 0.53, $x);
-    return $r if defined $r;
-  }
-
-  if ($x == 2) {
-    my $li2const = (ref($x) eq 'Math::BigFloat') ? Math::BigFloat->new(_Li2(_find_big_acc($x))) : 0.0+_Li2(30);
-    return $li2const;
-  }
-
-  if (ref($x) && ref($x) ne 'Math::BigFloat') {
-    $x = $x <= INTMAX && $x >= INTMIN ? _bigint_to_int($x)
-                                      : _upgrade_to_float("$x");
-  }
-
-  # Make sure we preserve whatever accuracy setting the input was using.
-  $x->accuracy($_[0]->accuracy) if ref($x) && ref($_[0]) =~ /^Math::Big/ && $_[0]->accuracy;
-
-  # Do divergent series here for big inputs.  Common for big pc approximations.
-  # Why is this here?
-  #   1) exp(log(x)) results in a lot of lost precision
-  #   2) exp(x) with lots of precision turns out to be really slow, and in
-  #      this case it was unnecessary.
-  my $tol = 1e-16;
-  my $xdigits = 0;
-  my $finalacc = 0;
-  if (ref($x) =~ /^Math::Big/) {
-    $xdigits = _find_big_acc($x);
-    my $xlen = length($x->copy->bfloor->bstr());
-    $xdigits = $xlen if $xdigits < $xlen;
-    $finalacc = $xdigits;
-    # log(x) < 3 * xlen for x >= 1, even beyond native FP range.
-    $xdigits += length($x >= 1 ? 3*$xlen : int(log(0.0+"$x"))) + 1;
-    $tol = Math::BigFloat->new(10)->bpow(-$xdigits);
-    $x->accuracy($xdigits);
-  }
-  my $logx = $xdigits ? $x->copy->blog(undef,$xdigits) : log($x);
-
-  if ($x > 1e16) {
-    my $invx = ref($logx) ? Math::BigFloat->bone / $logx : 1.0/$logx;
-    # n = 0  =>  0!/(logx)^0 = 1/1 = 1
-    # n = 1  =>  1!/(logx)^1 = 1/logx
-    my $term = $invx;
-    my $sum = 1.0 + $term;
-    # Consecutive terms have ratio n/log(x).  The least term can
-    # occur well past 1000 for large BigFloat arguments.
-    for (my $n = 2; ; $n++) {
-      my $last_term = $term;
-      $term *= $n * $invx;
-      last if $term < $tol;
-      if ($term < $last_term) {
-        $sum += $term;
-      } else {
-        $sum -= ($last_term/3);
-        last;
-      }
-      $term->bround($xdigits) if $xdigits;
-    }
-    $invx *= $sum;
-    $invx *= $x;
-    $invx->accuracy($finalacc) if ref($invx) && $xdigits;
-    return $invx;
-  }
-  # Convergent series.
-  if ($x >= 1) {
-    my $fact_n = 1.0;
-    my $sum  = 0.0;
-    for my $n (1 .. 200) {
-      $fact_n *= $logx/$n;
-      my $term = $fact_n / $n;
-      $sum += $term;
-      last if $term < $tol;
-      $term->bround($xdigits) if $xdigits;
-    }
-
-    return 0.0+_Euler(18) + log($logx) + $sum unless ref($x) =~ /^Math::Big/;
-
-    my $val = Math::BigFloat->new(_Euler(40))->badd("".log($logx))->badd("$sum");
-    $val->accuracy($finalacc) if $xdigits;
-    return $val;
-  }
-
-  ExponentialIntegral($logx);
+  return _integral($x,1);
 }
 
 # Riemann Zeta function for native integers.
@@ -12400,7 +12421,7 @@ sub RiemannR {
 
   # Convert BigRat before stringification would produce a fraction like 1/16.
   $x = $x->as_float(_find_big_acc($x)) if ref($x) eq 'Math::BigRat';
-  my $use_gmp = ($Math::Prime::Util::_GMPfunc{"riemannr"} || 0) >= 41;
+  my $gmpver = $Math::Prime::Util::_GMPfunc{"riemannr"} || 0;
 
   # For x < 1 the absolute terms of the Gram series sum to R(1/x)-1.
   # Allow for cancellation and for the small final value.  Keep the
@@ -12412,12 +12433,12 @@ sub RiemannR {
     local $Math::BigFloat::precision = undef;
     my $b = _upgrade_to_float("$x");
     my $work = $digits;
-    unless (_has_gmp_055_reals('riemannr')) {
+    if ($gmpver < 55) {
       my $places = 1 - length($b->mantissa()) - $b->exponent()->numify();
       $work += $places + 6;
     }
     my $r;
-    if ($use_gmp) {
+    if ($gmpver >= 41) {
       $r = _upgrade_to_float(Math::Prime::Util::GMP::riemannr($b, $work));
     } else {
       require Math::Prime::Util::ZetaBigFloat;
@@ -12427,7 +12448,7 @@ sub RiemannR {
     return ref($x) ? $r->bround($digits) : 0.0 + "$r";
   }
 
-  if ($use_gmp) {
+  if ($gmpver >= 41) {
     my $r = _try_real_gmp_func(\&Math::Prime::Util::GMP::riemannr, 0.41, $x);
     return $r if defined $r;
   }

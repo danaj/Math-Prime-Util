@@ -91,6 +91,7 @@ plan tests => 3 + 6 + 6 + 1
               + scalar(keys(%rvals))
               + scalar(keys(%rzvals))
               + scalar(keys(%lamvals))
+              + 1 # BigFloat li and Ei
               + 1 # Real functions at precision and range boundaries
               + 4 # LambertW branch point and quadmath range
               + 1
@@ -145,6 +146,80 @@ while (my($n, $lin) = each (%lamvals)) {
 }
 
 my $xs = Math::Prime::Util::prime_get_config->{'xs'};
+subtest 'BigFloat logarithmic and exponential integrals' => sub {
+  require Math::BigFloat;
+  # Independent values from Arb.  Compare in BigFloat even below DBL_MIN.
+  my $x = Math::BigFloat->new('1e20', 60);
+  my $li = Math::BigFloat->new('2220819602783663483.548305532067778823947751781788595977681676');
+  my $got;
+  {
+    no warnings 'once';
+    local $Math::BigFloat::accuracy = 10;
+    $got = LogarithmicIntegral($x);
+  }
+  cmp_closeto($got, $li, Math::BigFloat->new('1e-39'), 'li honors the input accuracy over the global setting');
+  is($x->accuracy, 60, 'li preserves the input accuracy');
+  cmp_closeto(LogarithmicIntegral(Math::BigFloat->new('1e20', 20)), $li,
+              Math::BigFloat->new('0.05'), 'li rounds the last requested digit');
+  cmp_closeto(LogarithmicIntegral(Math::BigInt->new('1e20', 60)), $li,
+              Math::BigFloat->new('1e-39'), 'li retains explicit BigInt accuracy');
+  for my $n (Math::BigFloat->new('1e50'), Math::BigInt->new('1e50')) {
+    cmp_closeto(LogarithmicIntegral($n),
+                Math::BigFloat->new('876268031750784168878176862640406870986031109952.012378028'),
+                Math::BigFloat->new('0.0005'), 'li keeps the integer digits for '.ref($n));
+  }
+  is(LogarithmicIntegral(Math::BigFloat->new('1e50', 20))->accuracy, 20,
+     'li honors an explicit accuracy shorter than the integer part');
+  cmp_closeto(ExponentialIntegral(Math::BigFloat->new('-150', 40)),
+              Math::BigFloat->new('-4.751924906560162737287958106465142243449e-68'),
+              Math::BigFloat->new('1e-104'), 'Ei of a large negative argument');
+  SKIP: {
+    skip 'Math::BigRat unavailable', 2 unless eval { require Math::BigRat; 1 };
+    cmp_closeto(LogarithmicIntegral(Math::BigRat->new('1/16')),
+                Math::BigFloat->new('-0.01746182885642334473326927598405422777230'),
+                Math::BigFloat->new('1e-39'), 'li of a non-integral BigRat');
+    my $r = Math::BigRat->new('1e50')->badd('5/7');
+    {
+      local $Math::BigFloat::accuracy = 20;
+      $got = LogarithmicIntegral($r);
+    }
+    cmp_closeto($got,
+                Math::BigFloat->new('876268031750784168878176862640406870986031109952.018582235'),
+                Math::BigFloat->new('0.0005'), 'li retains the fractional contribution of a large BigRat');
+  }
+
+  # Exercise the PP series even when MPU::GMP is installed.
+  local @Math::Prime::Util::_GMPfunc{qw/li ei Euler/} = (0,0,0);
+  cmp_closeto(LogarithmicIntegral($x), $li, Math::BigFloat->new('1e-39'),
+              'PP li retains fractional digits above 1e16');
+  is($x->accuracy, 60, 'PP guard digits stay private');
+  my $tiny = Math::BigFloat->new('1e-400', 40);
+  cmp_closeto(LogarithmicIntegral($tiny),
+              Math::BigFloat->new('-1.084559933131929622163541829318683025587e-403'),
+              Math::BigFloat->new('1e-439'), 'PP li below native floating-point range');
+  my $arg = Math::BigFloat->new('-0.5', undef, -25);
+  cmp_closeto(ExponentialIntegral($arg),
+              Math::BigFloat->new('-0.5597735947761608117467959393150852352268'),
+              Math::BigFloat->new('1e-37'), 'PP Ei of a negative fraction');
+  is($arg->precision, -25, 'Ei preserves the input precision');
+  cmp_ok($arg, '==', -0.5, 'Ei preserves the input value');
+
+  if ($ENV{EXTENDED_TESTING}) {
+    cmp_closeto(LogarithmicIntegral(Math::BigFloat->new('2', 100)),
+                Math::BigFloat->new('1.0451637801174927848445888891946131365226155781512015758329091440750132052103595301727174056263833563'),
+                Math::BigFloat->new('1e-98'), 'PP li(2) beyond the stored constants');
+    cmp_closeto(LogarithmicIntegral(Math::BigFloat->new('1.45136923488338105028396848589202744949', 40)),
+                Math::BigFloat->new('-8.140196839722959831838207765563032013059e-39'),
+                Math::BigFloat->new('1e-75'), 'PP li near its zero');
+    cmp_closeto(ExponentialIntegral(Math::BigFloat->new('0.372507410781366634461991866580119133535', 40)),
+                Math::BigFloat->new('-2.686432066412446943215932814821387203564e-39'),
+                Math::BigFloat->new('1e-75'), 'PP Ei near its zero');
+    cmp_closeto(ExponentialIntegral(Math::BigFloat->new('-2000', 40)),
+                Math::BigFloat->new('-1.287624445682029411951459429266642718802e-872'),
+                Math::BigFloat->new('1e-908'), 'PP Ei asymptotic expansion');
+  }
+};
+
 subtest 'Riemann R and zeta at precision and range boundaries' => sub {
   # Independent values from Arb, using the Gram series for R.
   is(RiemannR(1), 1, 'R at the removable singularity of (x-1)/log(x)');
