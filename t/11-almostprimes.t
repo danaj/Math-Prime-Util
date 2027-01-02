@@ -88,11 +88,14 @@ subtest 'nth almost prime', sub {
   is(nth_almost_prime(3,4), 20, "4th 3-almost-prime is 20");
   is(nth_almost_prime(4,4), 40, "4th 4-almost-prime is 40");
 
-  SKIP: {
-    skip "The almost prime pure Perl is *very* slow",3 unless $usexs;
-    is(nth_almost_prime(4,5678), 31382, "5678th 4-almost-prime is 31382");
-    is(nth_almost_prime(5,67890), 558246, "67890th 5-almost-prime is 558246");
-    is("".nth_almost_prime(24,5555), "21678243840", "5555th 24-almost-prime is 21678243840");
+  # Include long gaps before and after the initial estimate.
+  for my $ref ([3,4830,18854], [4,5678,31382], [5,2996,28976],
+               [5,67890,558246], [6,10000,162712], [7,8650,268500],
+               [12,10000,9108000], [24,5555,"21678243840"]) {
+    my($k,$i,$x) = @$ref;
+    is("".nth_almost_prime($k,$i), "$x", "exact $i-th $k-almost-prime");
+    ok(nth_almost_prime_lower($k,$i) <= $x && nth_almost_prime_upper($k,$i) >= $x,
+       "nth bounds enclose $i-th $k-almost-prime");
   }
 
   is("".nth_almost_prime(100,3), "2852213850513516153367582212096", "nth_almost_prime with k=100 n=3");
@@ -115,11 +118,25 @@ subtest 'limits', sub {
             \@small_semiprime_counts, "small 2-almost-prime upper bounds are exact");
 
   # Counts from xt/almost-primes-big.pl, beyond the native tables.
-  for my $ref ([41,65,137840687], [43,75,44841770229]) {
+  for my $ref ([41,65,137840687], [43,75,"44841770229"], [40,80,"13897815765484"]) {
     my($k,$e,$c) = @$ref;
     my $n = powint(2,$e);
-    ok(almost_prime_count_lower($k,$n) <= $c &&
-       almost_prime_count_upper($k,$n) >= $c, "bounds for k=$k at 2^$e");
+    my $lo = almost_prime_count_lower($k,$n);
+    my $hi = almost_prime_count_upper($k,$n);
+    ok($lo <= $c && $hi >= $c, "bounds for k=$k at 2^$e");
+    ok($lo >= 0.95*$c && $hi <= 1.05*$c, "bounds within 5% for k=$k at 2^$e");
+    ok(nth_almost_prime_lower($k,$c) <= $n && nth_almost_prime_upper($k,addint($c,1)) > $n,
+       "nth bounds on either side of 2^$e for k=$k");
+  }
+
+  # Inverting a count bound used to convert large indices to scientific
+  # notation.  Check the inequalities at the returned endpoints.
+  for my $e (22, $extra ? (400) : ()) {
+    my $i = powint(10,$e);
+    my $lo = nth_almost_prime_lower(12,$i);
+    my $hi = nth_almost_prime_upper(12,$i);
+    ok($lo <= $hi && almost_prime_count_upper(12,subint($lo,1)) < $i &&
+       almost_prime_count_lower(12,$hi) >= $i, "inverting count bounds at index 10^$e");
   }
   if ($extra) {
     # Each integer from 1 through n occurs in exactly one class.

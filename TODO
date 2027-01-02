@@ -213,10 +213,8 @@
 
   - optimize PP is_almost_prime
   - tighter PP almost_prime_count bounds for k > 3
-  - optimize PP nth_almost_prime and bounds (this is super slow)
   - Consider getting rid of the unused construction code.
   - almost_prime_count(k,beg,end)
-  - better starting estimate (e.g. nth_almost_prime_approx, or Lagrange estimator)
 
 - almost_prime_count lower/upper
   mmpu '$n=subint(powint(2,64),1); ($k,$c)=(26,3323560145881); for (0..100000000) { $c-- if is_almost_prime($k,$n); $n--; die "$n $c" if almost_prime_count_lower($k,$n) > $c; }'

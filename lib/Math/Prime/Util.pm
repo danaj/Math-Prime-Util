@@ -1722,19 +1722,20 @@ four-term asymptotic expansion for large ratios.
 Quickly returns a lower bound for the C<k>-almost-prime count of C<n>.
 The actual count will be greater than or equal to this result.
 
-For C<k> of 5 or more, inputs that cannot be reduced to the 64-bit
-range can give much looser bounds.  The lower bound uses counts for
-smaller values of C<k> by appending factors of 2 to their products.
+For C<k> of 5 or more, the bigint lower bound uses known counts for
+smaller values of C<k> and estimates how many additional products can
+be formed from odd primes.  The bounds can still be loose for inputs
+that cannot be reduced to the 64-bit range.
 
 =head2 almost_prime_count_upper
 
 Quickly returns an upper bound for the C<k>-almost-prime count of C<n>.
 The actual count will be less than or equal to this result.
 
-For C<k> of 5 or more, inputs that cannot be reduced to the 64-bit
-range can give much looser bounds.  The upper bound uses the fact
-that two distinct products with the same number of prime factors
-cannot have the same odd part.
+For C<k> of 5 or more, the bigint upper bound uses the fact that two
+distinct products with the same number of prime factors cannot have
+the same odd part.  Both bigint bounds use explicit estimates for sums
+over primes from L<Rosser and Schoenfeld (1962)|https://doi.org/10.1215/ijm/1255631807>.
 
 
 =head2 omega_primes
@@ -2000,8 +2001,10 @@ C<n>-th C<k>-almost prime.
 With C<k=1> this is the nth prime.
 With C<k=2> this is the nth semiprime.
 
-The implementation does a binary search lookup with
-L</almost_prime_count> so is reasonably efficient for large values.
+For C<k> of 3 or more, the pure Perl implementation starts near
+L</nth_almost_prime_approx>.  An exact count tells it which direction
+to search and how many products to skip.  If a short interval does
+not suffice, it narrows the search using L</almost_prime_count>.
 
 C<undef> is returned for C<n == 0> and for all C<k == 0>
 other than C<n == 1>.

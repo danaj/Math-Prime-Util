@@ -5041,14 +5041,35 @@ sub _kap_density {
   return $d;
 }
 
+# At y=2^s add the odd products missing from the 2^64 count for
+# j=64-s.  Entries are cumulative for k=j+1,j+2,..., stopping when
+# (3/2)^k exceeds y.  See xt/almost-primes-big.pl for verification.
+my @_kap_extra = (
+  [1],
+  [4,6,7],
+  [18,28,34,37,39,40],
+  [78,126,152,168,176,180,183,184,185],
+  [315,501,616,685,726,750,763,771,775,777,778],
+  [1195,1930,2379,2646,2808,2905,2963,2998,3017,3029,3035,3039,3041,3042],
+);
+sub _kap_pow2_extra {
+  my($k,$s) = @_;
+  my $row = $_kap_extra[$s-24];
+  my $i = $k+$s-65;
+  $row->[$i < @$row ? $i : -1];
+}
+
 sub _kap_estimate {
   my($k,$s) = @_;
   my $d = _kap_density($k,$s);
   my $bits = $s+$k < 26 ? 20 : $s+$k < 48 ? 32 : 64;
-  my $u = 2*($s+$k-$bits);
+  $bits = $k+int($s+0.5) if $s+$k >= 64.5 && $s >= 23.5 && $s < 29.5;
+  my $u = 2*($s-($bits-$k));
   if (abs($u) < 1 && $k+6 < $bits) {
     my $count = $bits == 20 ? $_kap_max20[$k] :
-                $bits == 32 ? $_kap_max32[$k] : $_kap_max64[$k];
+                $bits == 32 ? $_kap_max32[$k] :
+                $bits == 64 ? $_kap_max64[$k] :
+                $_kap_max64[64-($bits-$k)] + _kap_pow2_extra($k,$bits-$k);
     my $diff = $count / 2**($bits-$k) - _kap_density($k,$bits-$k);
     $d += (1-$u*$u)*(1-$u*$u)*$diff;
   }
@@ -5241,25 +5262,127 @@ sub _almost_prime_count_asymptotic {
   $est *= ($loglogx/$_) for 1 .. $numk;
   $est;  # Returns FP
 }
-sub _almost_prime_nth_asymptotic {
-  my($k, $n) = @_;
-  return 0 if $k == 0 || $n == 0;
-  return Mpowint(2,$k) if $n == 1;
 
-  my $x;
-  if (ref($n) || $n > ~0) {
-    require Math::BigFloat;
-    Math::BigFloat->import();
-    $x = Math::BigFloat->new($n);
-  } else {
-    $x = 0.0 + "$n";
+# Bigint bounds for k >= 5 after removing forced factors of 2.
+# Put y = n/2^k, t = log y, and w(m) = m/2^Omega(m).  Each odd m with
+# j = Omega(m) <= k and w(m) <= y gives exactly one product, m*2^(k-j).
+# Write S_j(y) for the sum of 1/w(m) over these odd parts with Omega <= j.
+# Prime estimates below use Rosser & Schoenfeld (1962), (3.6), (3.17),
+# (3.20), (3.23), and Theorems 9 and 10, doi:10.1215/ijm/1255631807.
+# Here t > 16 since n >= 3^k and n >= 2^64.  Use NV only for logs and
+# factors, never for n itself.
+sub _kap_scaled {
+  my($n,$k,$f,$upper) = @_;
+  # Round outwards, with extra room for floating-point error.
+  my $m = int($f * 2**40 * ($upper ? 1.000000001 : 0.999999999)) + $upper;
+  $m = sprintf("%.0f",$m) if $m > INTMAX;
+  Mrshiftint(Mmulint($n,$m),$k+40);
+}
+
+sub _kap_big_lower {
+  my($k,$n,$bits,$t) = @_;
+  # Append factors of 2 to the known counts and to all 4-almost-primes.
+  my $j = $k - ($bits-64);
+  $j = 4 if $j < 4;
+  if ($bits > 64 && $j >= 35 && $j <= 40) {
+    return Maddint($_kap_max64[$j],_kap_pow2_extra($k,64-$j));
   }
-  my $logx = log($x);
-  my $loglogx = log($logx);
-  my $est = $x * $logx;
-  my $numk = $k - ( ($k<7) ? 1 : ($k<12) ? 2 : ($k-6)>>2 );
-  $est *= ($_/$loglogx) for 1 .. $numk;
-  $est;  # Returns FP
+  my $base = almost_prime_count_lower(4,Mrshiftint($n,$k-4));
+
+  # Sum log w over the products.  Each contributes at most t.  Marking
+  # each distinct odd prime once gives at least 1.5*y*S_{k-1}(y/200),
+  # since for v >= 200,
+  # sum_{p<=2v} log(p/2) = theta(2v) - log(2)*pi(2v) > 1.5*v.
+  # For the contribution beyond the base use parts with j >= 4 only.
+  # Take j ordered primes up to exp(u), divide by j!, and use
+  # 1_{w <= exp(r)} >= 1-log(w)/r.  Over odd primes a bounds sum 2/p
+  # from below and b bounds sum (2/p)*log(p/2)/r from above.
+  my $r = $t - log(200);
+  my $u = 0.5*$r;
+  my $a = 2*log($u) - 0.48 - 1/($u*$u);
+  my $b = (2*$u - 2.66 + 2/$u - 0.69*(1+$a)) / $r;
+  my($extra,$term) = (0, $a**3/6);
+  for (my $i = 4; $i < $k && $i*$b < $a; $i++) {
+    $extra += $term * ($a/$i - $b);
+    $term *= $a/$i;
+  }
+  $base = Maddint($base,_kap_scaled($n,$k,1.5*$extra/$t,0));
+
+  # Alternatively, 2^Omega(m) >= tau(m) on odd m <= exp(r).  Their
+  # reciprocal sum weighted by tau is >= r^2/8 (odd harmonic sum >= r/2).
+  # Discard Omega >= k using 2^(Omega-k).  The resulting Euler product
+  # is prod (1-2/p)^-2 < 1.7*r^4 by the same estimate as below.
+  # Using 128 instead of larger k only increases the amount discarded.
+  my $s = $r*$r/8 - 1.7*$r**4 / 2**($k < 128 ? $k : 128);
+  $base = Mvecmax($base,_kap_scaled($n,$k,1.5*$s/$t,0)) if $s > 0;
+  # The odd parts 3^(j+1) through 3^k are also present since n >= 3^k.
+  $base = Mvecmax($base,$A078843[$k]) if $k <= $#A078843;
+  return Mvecmax($base,Maddint($_kap_max64[$j],$k-$j));
+}
+
+sub _kap_big_upper {
+  my($k,$n,$bits,$t) = @_;
+  # Sum log w by marking every odd prime power.  For v=y/w the sum of
+  # log(p/2) over (p/2)^a <= v is <= 2.1*v (see xt/almost-primes-big.pl).
+  # Also log(v)-2 <= v/e^3.  Thus the count times (t-2) is bounded by
+  # y * (2.1*S_{k-1}(y) + 0.05*S_k(y)).
+  #
+  # For each S_j, sum the first j+1 coefficients of prod(1-2z/p)^-1
+  # over odd primes p <= 2y.  Factor off exp(z*sum 2/p).  The remaining
+  # series starts at 1+O(z^2), has nonnegative coefficients and sums to
+  # < 2 at z=1 (see xt/almost-primes-big.pl).  Thus S_j <= E_j + E_{j-2}
+  # with E_j the exponential series through degree j at the upper bound a.
+  my $u = $t + log(2);
+  my $a = 2*log($u) - 0.477 + 2/($u*$u);
+  my($term,$e,$prev,$h0,$h1) = (1,1,0,0,1);
+  for my $j (1..$k) {
+    $term *= $a/$j;
+    ($h0,$h1) = ($h1,$e+$term+$prev);
+    ($prev,$e) = ($e,$e+$term);
+    if ($term < 1e-15*$e) { $h0 = $h1 = 2*exp($a); last }
+  }
+
+  # Alternatively sum 2^Omega(m)/m over all odd m <= n.  In the
+  # convolution 2^Omega = tau * h, h(p)=0 and h(p^a)=2^(a-2) for a>=2.
+  # Thus sum h(m)/m <= prod_{odd i>=3}
+  # (i-1)^2/(i*(i-2)) = pi/2.  Sum tau(m)/m using the odd harmonic
+  # bound 1 + log(n)/2 twice, with partial summation.
+  my $l = $t + $k*log(2);
+  my $cap = 1.58*(1+$l+$l*$l/8);
+  $h0 = $cap if $h0 > $cap;
+  $h1 = $cap if $h1 > $cap;
+  my $f = (2.1*$h0 + 0.05*$h1) / ($t-2);
+  my $hi = Mvecmin(_kap_scaled($n,$k,$f,1),Mrshiftint(Madd1int($n),1));
+
+  # When y is small enough, cover the first j levels by the known count
+  # through 2^64-1.  Including 2^64 makes no difference for j < 64.
+  my $j = $k - ($bits-63);
+  if ($j >= 0) {
+    $j++ if $n == Mlshiftint(1,$bits);
+    if ($j >= 35 && $j <= 40) {
+      return Mtoint($_kap_max64[$j]) if $j == $k;
+      return Maddint($_kap_max64[$j],_kap_pow2_extra($k,64-$j));
+    }
+    # At level i > j write m = 3^a*b with (b,6)=1.  Each b occurs at
+    # most once and b/3^Omega(b) <= v_i = y/(3/2)^i.  The count is at
+    # most v_i prod_{5<=p<=3v_i} (1-3/p)^-1.  As above, the product is
+    # <= 2*exp(3*sum 1/p) <= L^3/2 for L=max(4,log(3v_i)), by (3.20)
+    # with primes 2 and 3 omitted.  Also sum v_i <= 3*v_{j+1}.
+    my $d = 1.5**($j+1);
+    my $l = $t + log(3/$d);
+    $l = 4 if $l < 4;
+    my $tail = _kap_scaled($n,$k,1.5*$l**3/$d,1);
+    $hi = Mvecmin($hi,Maddint($_kap_max64[$j],$tail));
+  }
+  return $hi;
+}
+
+sub _kap_big_bound {
+  my($k,$n,$upper) = @_;
+  my $bits = Mlogint($n,2);
+  my $m = Mrshiftint($n,$bits-48);
+  my $t = log(0+"$m") + ($bits-48-$k)*log(2);
+  return $upper ? _kap_big_upper($k,$n,$bits,$t) : _kap_big_lower($k,$n,$bits,$t);
 }
 
 sub almost_prime_count_lower {
@@ -5274,14 +5397,7 @@ sub almost_prime_count_lower {
   return Msemiprime_count($n) if $k == 2 && $n < 256;
 
   my $isn64bit = Mrshiftint($n,64) == 0;
-  if (!$isn64bit && $k >= 5) {
-    # Multiplying a j-almost-prime by 2^(k-j) gives a k-almost-prime.
-    # Use both the known counts at 2^64-1 and the k=4 lower bound.
-    my $j = $k - (Mlogint($n,2)-64);
-    $j = 4 if $j < 4;
-    my $lo = almost_prime_count_lower(4,Mrshiftint($n,$k-4));
-    return Mvecmax($lo, $_kap_max64[$j]);
-  }
+  return _kap_big_bound($k,$n,0) if !$isn64bit && $k >= 5;
   my $bound = 0;
   my $x = $n < 1e290 ? 0.0 + "$n" : _upgrade_to_float("$n",32);
   my $logx = log($x);
@@ -5347,17 +5463,7 @@ sub almost_prime_count_upper {
   return Msemiprime_count($n) if $k == 2 && $n < 256;
 
   my $isn64bit = Mrshiftint($n,64) == 0;
-  if (!$isn64bit && $k >= 5) {
-    # Each odd part m occurs at most once, and m / 2^Omega(m) <= n / 2^k.
-    # Hence the count is at most n/2^k times sum_{odd m<=n} 2^Omega(m)/m.
-    # Write 2^Omega = tau * h (Dirichlet convolution), h(p)=0 and
-    # h(p^a)=2^(a-2) for a>=2.  The sum of h(m)/m over odd m is at most
-    # prod_{i>=3} (1+1/(i*(i-2))) = 2, by telescoping.  The tau sum is
-    # at most the square of the odd harmonic sum, <= (1 + log(n)/2)^2.
-    my $bits = Mlogint($n,2)+1;
-    my $hi = Mrshiftint(Mmulint($n,($bits+2)**2),$k+1);
-    return Mvecmin($hi, Mrshiftint(Madd1int($n),1));
-  }
+  return _kap_big_bound($k,$n,1) if !$isn64bit && $k >= 5;
   my $bound = 0;
   my $x = $n < 1e290 ? 0.0 + "$n" : _upgrade_to_float("$n",32);
   my $logx = log($x);
@@ -5445,67 +5551,115 @@ sub _fast_small_nth_almost_prime {
   return Mmulint((0, 8, 12, 18, 20, 27, 28, 30)[$n], Mlshiftint(1,$k-3));
 }
 
-sub nth_almost_prime_upper {
-  my($k, $n) = @_;
-  validate_integer_nonneg($k);
-  validate_integer_nonneg($n);
-  return undef if $n == 0;
-  return (($n == 1) ? 1 : 0) if $k == 0;
-  return Mnth_prime_upper($n) if $k == 1;
-  return _fast_small_nth_almost_prime($k,$n) if $n < 8;
-
-  my $r = _kap_reduce_nth($k,$n);
-  if ($r > 0) {
-    my $nth = Math::Prime::Util::nth_almost_prime_upper($k-$r, $n);
-    return Mlshiftint($nth, $r);
-  }
-
-  my $lo = Mlshiftint(5,$k);   # $k >= 1, $n >= 8
-  my $hi = Mtoint(1 + _almost_prime_nth_asymptotic($k, $n));
-  # We just guessed at hi, so bump it up until it's in range
-  my $rhi = almost_prime_count_lower($k, $hi);
-  while ($rhi < $n) {
-    $lo = Madd1int($hi);
-    $hi = Mvecsum($hi, int(1.02 * ("$hi"/"$rhi") * ("$n"-"$rhi")), 100);
-    $rhi = almost_prime_count_lower($k, $hi);
-  }
-  while ($lo < $hi) {
-    my $mid = $lo + (($hi-$lo) >> 1);
-    if (almost_prime_count_lower($k,$mid) < $n) { $lo = $mid+1; }
-    else                                        { $hi = $mid; }
-  }
-  $lo;
+# Try a short interval on the side indicated by the exact count.  Count
+# through x, so the backward interval includes x and the forward one doesn't.
+sub _kap_nth_near {
+  my($k,$n,$x,$c) = @_;
+  my $d = Msubint($n,$c);
+  my $width = Mcdivint(Mmulint(2*(abs($d)+2),$x),$n);
+  my($a,$b) = $d > 0 ? (Madd1int($x), Maddint($x,$width))
+                     : (Msubint($x,$width-1), $x);
+  # Generate products even for a sparse interval above 10^9.  Factoring
+  # every integer in the interval can be very expensive for large k.
+  my @ap;
+  _generate_almost_primes($a,$b,$k,sub { push @ap,$_[0] });
+  return undef if ($d > 0 ? $d : 1-$d) > @ap;
+  Mvecsorti(\@ap);
+  return $ap[$d-1];     # negative index when counting back from x
 }
-sub nth_almost_prime_lower {
-  my($k, $n) = @_;
+
+# side = -1 for a lower bound, 0 for the exact value, 1 for an upper bound.
+sub _kap_nth {
+  my($k,$n,$side) = @_;
   validate_integer_nonneg($k);
   validate_integer_nonneg($n);
   return undef if $n == 0;
-  return (($n == 1) ? 1 : 0) if $k == 0;
-  return Math::Prime::Util::nth_prime_lower($n) if $k == 1;
+  return Mlshiftint(1,$k) if $n == 1;
+  return ($side ? 0 : undef) if $k == 0;
+  if ($k == 1) {
+    return Math::Prime::Util::nth_prime_lower($n) if $side < 0;
+    return Mnth_prime_upper($n) if $side > 0;
+    return Math::Prime::Util::nth_prime($n);
+  }
+  return Math::Prime::Util::nth_semiprime($n) if !$side && $k == 2;
   return _fast_small_nth_almost_prime($k,$n) if $n < 8;
 
   my $r = _kap_reduce_nth($k,$n);
   if ($r > 0) {
-    my $nth = Math::Prime::Util::nth_almost_prime_lower($k-$r, $n);
-    return Mlshiftint($nth, $r);
+    my $nth = $side < 0 ? Math::Prime::Util::nth_almost_prime_lower($k-$r,$n)
+            : $side > 0 ? Math::Prime::Util::nth_almost_prime_upper($k-$r,$n)
+            :             Math::Prime::Util::nth_almost_prime($k-$r,$n);
+    return Mlshiftint($nth,$r);
   }
+  return _small_semis()->[$n-1] if $k == 2 && $n <= 190;
+  return _small_kap($k)->[$n-1] if $k >= 3 && _kap_small_index($k,$n);
 
-  my $lo = Mlshiftint(5,$k);   # $k >= 1, $n >= 8
-  my $hi = Mtoint(1 + _almost_prime_nth_asymptotic($k, $n));
-  # We just guessed at hi, so bump it up until it's in range
-  my $rhi = almost_prime_count_upper($k, $hi);
-  while ($rhi < $n) {
-    $lo = Madd1int($hi);
-    $hi = Mvecsum($hi, int(1.02 * ("$hi"/"$rhi") * ("$n"-"$rhi")), 100);
-    $rhi = almost_prime_count_upper($k, $hi);
+  # An upper count below n certifies lo+1 as a lower bound.  A lower
+  # count reaching n certifies hi as an upper bound.  Only exact counts
+  # can tell us how many products to take from a neighboring interval.
+  my $count = $side < 0 ? \&Math::Prime::Util::almost_prime_count_upper
+            : $side > 0 ? \&Math::Prime::Util::almost_prime_count_lower
+            :             \&Math::Prime::Util::almost_prime_count;
+  my $x = Math::Prime::Util::nth_almost_prime_approx($k,$n);
+  my($lo,$clo,$hi,$chi) = (0,0);
+  # After reduction the requested product is at least 3^k wherever
+  # its index is tabulated.  This is also a useful bound on a plateau.
+  if ($k <= $#A078843) {
+    my $p = Mpowint(3,$k);
+    return $p if $n == $A078843[$k];
+    ($lo,$clo) = (Msub1int($p),Msub1int($A078843[$k]));
+    $x = $p if $x < $p;
   }
-  while ($lo < $hi) {
-    my $mid = $lo + (($hi-$lo) >> 1);
-    if (almost_prime_count_upper($k,$mid) < $n) { $lo = $mid+1; }
-    else                                        { $hi = $mid; }
+  for (my $i = 0; ; $i++) {
+    my $c = $count->($k,$x);
+    if (!$side && $i < 3 && Mabsint(Msubint($n,$c)) <= 512) {
+      my $v = _kap_nth_near($k,$n,$x,$c);
+      return $v if defined $v;
+    }
+    if ($c < $n) { ($lo,$clo) = ($x,$c); }
+    else         { ($hi,$chi) = ($x,$c); }
+    if (!defined $hi) {
+      # Jump in proportion to the observed density, then double if needed.
+      $x = ($i < 2 && $c) ? Mcdivint(Mmulint($x,$n),$c) : Maddint($x,$x);
+      next;
+    }
+    my $gap = Msubint($hi,$lo);
+    # Bounds can stop at 40 bits of relative precision.  The exact
+    # search must always find the first integer attaining the count.
+    my $tol = $side && $hi >= 2**40 ? Madd1int(Mrshiftint($hi,40)) : 1;
+    last if $gap <= $tol;
+    # The bigint bounds use counts at powers of two.  Straddling one
+    # of those jumps, test its endpoints before interpolating.
+    if ($side && $hi >= 2**64 && $k >= 20) {
+      my $p = Mlshiftint(1,Mlogint($hi,2));
+      if ($lo <= $p) {
+        $x = $p == $hi ? Msub1int($p) : $p == $lo ? Madd1int($p) : $p;
+        next;
+      }
+    }
+    # Interpolate at n-1/2.  Switch to bisection if a plateau or a
+    # change of bound makes interpolation converge slowly.
+    my $step = $i < 8
+      ? Mdivint(Mmulint($gap,Msub1int(Mlshiftint(Msubint($n,$clo),1))),
+                Mlshiftint(Msubint($chi,$clo),1))
+      : Mrshiftint($gap,1);
+    $step = $tol if $step < $tol;
+    if ($tol > 1) {
+      my $max = Msubint($gap,$tol);
+      $step = $max if $step > $max;
+    }
+    $x = Maddint($lo,$step);
   }
-  $lo;
+  return $side < 0 ? Madd1int($lo) : $hi;
+}
+
+sub nth_almost_prime_lower { _kap_nth($_[0],$_[1],-1) }
+sub nth_almost_prime_upper { _kap_nth($_[0],$_[1], 1) }
+sub nth_almost_prime       { _kap_nth($_[0],$_[1], 0) }
+
+sub _kap_small_index {
+  my($k,$n) = @_;
+  $n <= ($k == 3 ? $_kap3[3] : $_kap_table[($k > 10 ? 10 : $k)-4][1]);
 }
 
 sub nth_almost_prime_approx {
@@ -5519,8 +5673,7 @@ sub nth_almost_prime_approx {
   return Math::Prime::Util::nth_semiprime_approx($n) if $k == 2;
   return _fast_small_nth_almost_prime($k,$n) if $n < 8;
 
-  my $cut = $k == 3 ? $_kap3[3] : $_kap_table[($k>10 ? 10 : $k)-4][1];
-  if ($n <= $cut) {
+  if (_kap_small_index($k,$n)) {
     my $r = $k > 10 ? $k-10 : 0;
     return Mlshiftint(_small_kap($k-$r)->[$n-1],$r);
   }
@@ -5685,33 +5838,6 @@ sub _inverse_interpolate {
     #print "B  $lo  $hi   ",$hi-$lo,"\n";
   }
   $hi;
-}
-
-sub nth_almost_prime {
-  my($k, $n) = @_;
-  validate_integer_nonneg($k);
-  validate_integer_nonneg($n);
-  return undef if $n == 0;
-  return Mlshiftint(1,$k) if $n == 1;
-  return undef if $k == 0;  # n==1 already returned
-  return Math::Prime::Util::nth_prime($n) if $k == 1;
-  return Math::Prime::Util::nth_semiprime($n) if $k == 2;
-  return _fast_small_nth_almost_prime($k,$n) if $n < 8;
-
-  my $r = _kap_reduce_nth($k,$n);
-  if ($r > 0) {
-    my $nth = Math::Prime::Util::nth_almost_prime($k-$r, $n);
-    return Mmulint($nth, Mpowint(2,$r));
-  }
-
-  my $lo = Math::Prime::Util::nth_almost_prime_lower($k, $n);
-
-  return _inverse_interpolate($lo, 0, $n, $k, sub { Math::Prime::Util::almost_prime_count($_[0],$_[1]); });
-  #my $ncalls = 0;
-  #my $res = _inverse_interpolate($lo, 0, $n, $k, sub { $ncalls++; Math::Prime::Util::almost_prime_count($_[0],$_[1]); });
-  #print "ncalls:  $ncalls\n";
-  #return $ncalls;
-  #return $res;
 }
 
 sub nth_omega_prime {

@@ -5,10 +5,47 @@ use v5.16;
 use ntheory ":all";
 use feature 'say';
 
+# Check the two Euler product constants used in the bigint count bounds.
+# For primes above 100, -log(1-d/p)-d/p <= d^2/(2*(p-d)^2).
+for my $d (2,3) {
+  my $logprod = $d*$d / (2*(100-$d));
+  forprimes { $logprod += -log(1-$d/$_) - $d/$_ } $d+1,100;
+  die "Euler product for d=$d" unless exp($logprod) < 2;
+}
+
+# The maximum ratio occurs at a jump.  Above 2^16, theta(x) < 1.01624*x
+# bounds the ratio by 2.033*(1 + v^(-1/2) + log(v)/log(1.5)*v^(-2/3)),
+# which decreases from less than 2.08.
+my @jumps;
+forprimes {
+  my $q = $_/2;
+  for (my $v = $q; $v <= 65536; $v *= $q) {
+    push @jumps, [$v,log($q)];
+  }
+} 3,131072;
+my $sum = 0;
+for my $jump (sort { $a->[0] <=> $b->[0] } @jumps) {
+  $sum += $jump->[1];
+  die "prime power sum at $jump->[0]" if $sum > 2.1*$jump->[0];
+}
+
+# Count odd products independently by their least factor.
+sub odd_products {
+  my($n,$k,$p) = @_;
+  return 1 if $k == 0;
+  my $total = 0;
+  forprimes {
+    $total += odd_products(divint($n,$_),$k-1,$_);
+  } $p,rootint($n,$k);
+  return $total;
+}
+
+my %max64;
 while (<DATA>) {
   chomp;
   next if /^#/ || /^\s*$/;  # skip comments and blank lines
   my($k,$n,$c)=split(" ");
+  $max64{$k} = $c if $n eq '18446744073709551615';
   my $clo = almost_prime_count_lower($k,$n);
   my $chi = almost_prime_count_upper($k,$n);
   die "bad lower count for $k $n: $clo not le $c\n" if $clo > $c;
@@ -21,6 +58,17 @@ while (<DATA>) {
   if ($nhi < $n) {
     my $actual = nth_almost_prime($k,$c);
     die "bad upper nth for $k $c: $nhi not ge $n and $actual\n" if $nhi < $actual;
+  }
+}
+
+for my $s (24..29) {
+  my $count = $max64{64-$s};
+  for my $k (65-$s..50) {
+    my $n = powint(2,$k+$s);
+    $count += odd_products($n,$k,3);
+    my $lo = almost_prime_count_lower($k,$n);
+    my $hi = almost_prime_count_upper($k,$n);
+    die "odd products at $k $n, expected $count in [$lo,$hi]" unless $lo <= $count && $count <= $hi;
   }
 }
 

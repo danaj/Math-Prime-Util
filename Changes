@@ -48,8 +48,14 @@ Revision history for Perl module Math::Prime::Util
 
     - Improve almost_prime_count_approx and nth_almost_prime_approx in
       XS and pure Perl.  Estimate counts directly for k >= 3 and smooth
-      the transitions at powers of two.  Use wider bounds for large
-      bigints where extrapolation from the native tables could fail.
+      the transitions at powers of two.
+
+    - Speed up nth_almost_prime in pure Perl by using the approximation
+      to locate a short interval.  Use integer interpolation for the
+      nth bounds, including indices beyond the native integer range.
+
+    - Replace extrapolated bigint almost-prime count bounds with bounds
+      based on known counts and sums over odd products.
 
     - Improve semiprime_count_approx and nth_semiprime_approx in pure
       Perl, including for bigints.  Smooth the transitions between series
