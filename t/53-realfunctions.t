@@ -147,6 +147,19 @@ while (my($n, $lin) = each (%lamvals)) {
 my $xs = Math::Prime::Util::prime_get_config->{'xs'};
 subtest 'Riemann R and zeta at precision and range boundaries' => sub {
   # Independent values from Arb, using the Gram series for R.
+  is(RiemannR(1), 1, 'R at the removable singularity of (x-1)/log(x)');
+  SKIP: {
+    skip 'Testing native li and R', 4 unless $xs;
+    # Adapted from primecount #63.  MPU uses li(x) without subtracting li(2).
+    cmp_closeto(LogarithmicIntegral(6.1e15), 172721542258564.51649549563142,
+                0.125, 'li near an integer crossing');
+    cmp_closeto(RiemannR(6.1e15), 172721539970112.36840104873030,
+                0.125, 'R near an integer crossing');
+    cmp_closeto(RiemannR(1e20)/2.220819602556027015401217592e18, 1,
+                1e-14, 'R above the native integer range');
+    cmp_closeto(LogarithmicIntegral(1e31)/1.421150973480809320141514079e29, 1,
+                1e-14, 'large li');
+  }
   cmp_closeto(RiemannR(0.5), 0.66352623811245742122967887591,
               1e-14, 'R below 1 includes the alternating terms');
   require Math::BigFloat;

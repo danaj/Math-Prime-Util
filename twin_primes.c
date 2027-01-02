@@ -124,7 +124,7 @@ UV twin_prime_count_approx(UV n)
     const LNV two_over_log_two = LNVCONST(2.8853900817779268147198494);
     LNV ln = (LNV) n;
     LNV logn = loglnv(ln);
-    LNV li2 = Ei(logn) + two_over_log_two-ln/logn;
+    LNV li2 = li_minus_x_over_logx(ln, logn) + two_over_log_two;
     /* Try to minimize MSE. */
     /* We compromise to prevent discontinuities. */
     if (n < 32000000) {

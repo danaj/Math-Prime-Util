@@ -5,6 +5,7 @@
 
 extern LNV Ei(LNV x);
 extern LNV Li(LNV x);
+extern LNV li_minus_x_over_logx(LNV x, LNV logx);
 extern LNV lnv_inverse_li(LNV x);
 extern LNV lnv_riemann_zeta(LNV x);
 extern LNV RiemannR(LNV x, LNV eps);

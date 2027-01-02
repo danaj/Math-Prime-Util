@@ -113,6 +113,7 @@ random_prime.c
 rational.h
 rational.c
 real.h
+real_coeffs.h
 real.c
 rootmod.h
 rootmod.c

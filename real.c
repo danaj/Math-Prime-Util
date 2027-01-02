@@ -277,19 +277,71 @@ LNV Ei(LNV x) {
   }
 }
 
-LNV Li(LNV x) {
-  if (x == 0) return 0;
-  if (x == 1) return -INFINITY;
-  if (x == 2) return li2;
-  if (x < 0) croak("Invalid input to LogarithmicIntegral:  x must be >= 0");
+/* Write li(x) and R(x) as (x-1)/L plus a smaller correction, L = log(x).
+ * This evaluates the leading term directly from x instead of recovering
+ * it from powers of a rounded logarithm.  See primecount issue 63 and
+ * https://github.com/kimwalisch/primecount/pull/160
+ */
+#include "real_coeffs.h"
 
-  /* Ramanujan's series overflows for large x.  Ei(log(x)) uses a scaled
-   * asymptotic expansion that retains finite results near the type limit. */
-  if (x > LNVCONST(1e16)) return Ei(loglnv(x));
+/* For 0 < L <= 96 and p <= 113 the degree is at most 271.  The first
+ * omitted term of either correction is at most L^k / (k (k+1)!),
+ * with subsequent ratios at most L/(k+2). */
+#define USE_LI_R_SERIES(L) (LNV_MANT_DIG <= 113 && (L) > 0 && (L) <= 96)
+
+static LNV _li_r_series(const LNV *coeff, LNV L)
+{
+  unsigned m = 2 * (unsigned)L + 2 * LNV_MANT_DIG / 3 + 4;
+  LNV u = L/128, u2 = u*u, odd = 0, even = 0;
+
+  /* Independent Horner chains for the odd and even powers. */
+  if (m & 1) odd = coeff[--m];
+  while (m) {
+    even = coeff[--m] + u2*even;
+    odd  = coeff[--m] + u2*odd;
+  }
+  return u * (odd + u*even);
+}
+
+static LNV _with_leading_term(LNV x, LNV L, LNV correction)
+{
+#if defined(FP_FAST_FMAL) && defined(HAS_LDBL_FUNCS) && !defined(USE_QUADMATH)
+  /* Recover the division remainder and subtract 1 there, where it
+   * cannot be swallowed by a large x.  Avoid cancellation near x = 1. */
+  if (L >= 4) {
+    LNV q = x / L;
+    LNV rem = fmal(-q, L, x) - 1;
+    return q + (correction + rem/L);
+  }
+#endif
+  return (x-1)/L + correction;
+}
+
+/* MPU uses the unshifted li(x) = Ei(log x). */
+static LNV _li_correction(LNV logx)
+{
+  return _li_r_series(li_coeffs, logx) + (loglnv(logx) + (euler_mascheroni - 1));
+}
+
+/* The twin-prime estimate needs li(x) - x/log(x). */
+LNV li_minus_x_over_logx(LNV x, LNV logx)
+{
+  if (x > 2 && USE_LI_R_SERIES(logx))
+    return _li_correction(logx) - LNV_ONE/logx;
+  return Ei(logx) - x/logx;
+}
+
+static LNV _li_with_log(LNV x, LNV logx)
+{
+  if (x > 2 && USE_LI_R_SERIES(logx))
+    return _with_leading_term(x, logx, _li_correction(logx));
+
+  if (x == 2) return li2;
+  if (x == 1) return -INFINITY;
+  if (x > LNVCONST(1e16)) return Ei(logx);
 
   /* Calculate directly using Ramanujan's series. */
   if (x > 1) {
-    const LNV logx = loglnv(x);
     LNV sum = 0, old_sum, factorial = 1, power2 = 1;
     LNV q, p = -1;
     int k = 0, n = 0;
@@ -309,7 +361,16 @@ LNV Li(LNV x) {
     return euler_mascheroni + loglnv(logx) + sqrtlnv(x) * sum;
   }
 
-  return Ei(loglnv(x));
+  return Ei(logx);
+}
+
+LNV Li(LNV x)
+{
+  if (x == 0) return 0;
+  if (x == 1) return -INFINITY;
+  if (x == 2) return li2;
+  if (x < 0) croak("Invalid input to LogarithmicIntegral:  x must be >= 0");
+  return _li_with_log(x, loglnv(x));
 }
 
 LNV lnv_inverse_li(LNV lx) {
@@ -331,11 +392,13 @@ LNV lnv_inverse_li(LNV lx) {
   }
   /* Iterate Halley's method until error grows. */
   for (i = 0; i < 4; i++) {
-    LNV dn = Li(t) - lx;
-    term = dn*loglnv(t) / (1 + (dn/t)/2);
-    if (i > 0 && fabslnv(term) >= fabslnv(old_term)) break;
+    LNV logt = loglnv(t), next;
+    LNV dn = _li_with_log(t, logt) - lx;
+    term = dn*logt / (1 + (dn/t)/2);
+    next = t - term;
+    if (next == t || (i > 0 && fabslnv(term) >= fabslnv(old_term))) break;
     old_term = term;
-    t -= term;
+    t = next;
   }
   return t;
 }
@@ -399,9 +462,11 @@ UV checked_inverse_li(UV x) {
   return 0;
 }
 
+static LNV _riemannr_with_log(LNV x, LNV eps, LNV logx);
+
 static LNV lnv_inverse_R(LNV lx) {
   int i;
-  LNV t, dn, term, old_term = 0;
+  LNV t, dn, term, next, old_term = 0;
 
   /* Rough estimate */
   if (lx <= 3.5) {
@@ -411,18 +476,19 @@ static LNV lnv_inverse_R(LNV lx) {
     if      (lx <   50) { t *= 1.2; }
     else if (lx < 1000) { t *= 1.15; }
     else {   /* use inverse Li (one iteration) for first inverse R approx */
-      dn = Li(t) - lx;
-      term = dn * loglnv(t) / (1.0 + dn/(2*t));
+      LNV logt = loglnv(t);
+      dn = _li_with_log(t, logt) - lx;
+      term = dn * logt / (1.0 + dn/(2*t));
       t -= term;
     }
   }
   /* Iterate 1-n rounds of Halley, usually only 3 needed. */
   for (i = 0; i < 100; i++) {
-    dn = RiemannR(t, 1e-12) - lx;
-#if 1  /* Use f(t) = li(t) for derivatives */
-    term = dn * loglnv(t) / (1.0 + dn/(2*t));
-#else  /* Use f(t) = li(t) - li(sqrt(t))/2 for derivatives */
     LNV logt = loglnv(t);
+    dn = _riemannr_with_log(t, 1e-12, logt) - lx;
+#if 1  /* Use f(t) = li(t) for derivatives */
+    term = dn * logt / (1.0 + dn/(2*t));
+#else  /* Use f(t) = li(t) - li(sqrt(t))/2 for derivatives */
     LNV sqrtt = sqrtlnv(t);
     LNV FA = 2 * sqrtt * logt;
     LNV FB = 2 * sqrtt - 1;
@@ -430,9 +496,11 @@ static LNV lnv_inverse_R(LNV lx) {
     LNV iffz = (logt - 2*FB) / (2 * sqrtt * FA * FA * FA * FA);
     term = dn * ifz * (1.0 - dn * iffz);
 #endif
+    next = t - term;
+    if (next == t) break;
     if (i > 0 && fabslnv(term) >= fabslnv(old_term)) { t -= term/4; break; }
     old_term = term;
-    t -= term;
+    t = next;
   }
   return t;
 }
@@ -690,16 +758,24 @@ LNV lnv_riemann_zeta(LNV x) {
 }
 
 LNV RiemannR(LNV x, LNV eps) {
-  LNV part_term, term, flogx, ki, old_sum;
+  if (x <= 0) croak("Invalid input to RiemannR:  x must be > 0");
+  if (x == 1) return 1;
+  return _riemannr_with_log(x, eps, loglnv(x));
+}
+
+static LNV _riemannr_with_log(LNV x, LNV eps, LNV logx) {
+  LNV part_term, term, ki, old_sum;
   unsigned int k;
   SUM_INIT(sum);
 
-  if (x <= 0) croak("Invalid input to RiemannR:  x must be > 0");
+  if (x > 1 && USE_LI_R_SERIES(logx))
+    return _with_leading_term(x, logx, _li_r_series(gram_coeffs, logx));
+
   if (eps < LNV_EPSILON) eps = LNV_EPSILON;
 
   if (x > 1e19) {
     const signed char* amob = range_moebius(0, 100);
-    SUM_ADD(sum, Li(x));
+    SUM_ADD(sum, _li_with_log(x, logx));
     for (k = 2; k <= 100; k++) {
       if (amob[k] == 0) continue;
       ki = LNV_ONE / k;
@@ -718,7 +794,6 @@ LNV RiemannR(LNV x, LNV eps) {
   }
 
   SUM_ADD(sum, 1.0);
-  flogx = loglnv(x);
   part_term = 1;
 
   for (k = 1; k <= 10000; k++) {
@@ -727,7 +802,7 @@ LNV RiemannR(LNV x, LNV eps) {
     ki = (k > LNV_MANT_DIG) ? LNV_ZERO
        : (k-1 < NPRECALC_ZETA) ? riemann_zeta_table[k-1]
        : lnv_riemann_zeta(k+1);
-    part_term *= flogx / k;
+    part_term *= logx / k;
     term = part_term / (k + k * ki);
     old_sum = SUM_FINAL(sum);
     SUM_ADD(sum, term);

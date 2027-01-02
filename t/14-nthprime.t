@@ -159,7 +159,12 @@ subtest 'nth_prime upper/lower/approx', sub {
   cmp_ok(nth_prime_upper($maxindex),'>=',$maxprime, "nth_prime_upper(maxindex) >= maxprime");
   cmp_ok(nth_prime_lower($maxindexp1),'>=',nth_prime_lower($maxindex), "nth_prime_lower(maxindex+1) >= nth_prime_lower(maxindex)");
   SKIP: {
-    skip "64-bit XS nth_prime_approx boundary", 1 unless $usexs && $use64;
+    skip "64-bit XS nth_prime_approx boundary", 3 unless $usexs && $use64;
+    # R(2^64-1) = 425656284014012122.70696... .  In binary64 these
+    # two inputs coincide and the inverse can round up to 2^64.
+    for my $n (qw/425656284014012122 425656284014012123/) {
+      cmp_ok(nth_prime_approx($n), '>', $n, "inverse R does not wrap at $n");
+    }
     is("".nth_prime_approx($maxindex), "18446744073709551615",
        "nth_prime_approx(maxindex) saturates at UV_MAX");
   }
@@ -213,6 +218,8 @@ subtest 'inverse_li and inverse_li_nv', sub {
   # just below 10^12 exercise rounding in XS, PP and GMP li as an NV.
   for my $pair (
     [qw/1000000000       22801627415/],
+    [qw/346065646691     10000000026371/],  # li(k-1) is just below n
+    [qw/346065646932     10000000033584/],  # li(k) is just above n
     [qw/859638383392     25651209689229/],  # li(k) - n is about 1.76e-7
     [qw/999999999501     29996219454760/],
     [qw/999999999968     29996219469251/],
@@ -220,6 +227,7 @@ subtest 'inverse_li and inverse_li_nv', sub {
     [qw/1000000000000    29996219470245/],
     [qw/1000000000001    29996219470276/],
     [qw/1000000000000000 37124507851936145/],
+    [qw/87042243386091256 3630592341834907196/],
   ) {
     my($n,$k) = @$pair;
     is("".inverse_li($n), $k, "inverse_li($n) distinguishes adjacent integers");
@@ -268,6 +276,13 @@ subtest 'inverse_li and inverse_li_nv', sub {
     my($x, $expect, $tolerance) = @$v;
     cmp_closeto(inverse_li_nv($x), $expect, $tolerance,
                 "inverse_li_nv($x)");
+  }
+  SKIP: {
+    skip "native inverse li near 6.1e15", 2 unless $usexs;
+    # li(6.1e15) = 172721542258564.516495... .  These two estimates
+    # used to cross in the wrong direction in binary64.
+    cmp_ok(inverse_li_nv(172721542258564), '<', 6.1e15, "inverse li below 6.1e15");
+    cmp_ok(inverse_li_nv(172721542258565), '>', 6.1e15, "inverse li above 6.1e15");
   }
   SKIP: {
     my $x = '2.535e305';
