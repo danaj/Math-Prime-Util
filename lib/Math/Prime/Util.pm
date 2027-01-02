@@ -49,6 +49,7 @@ our @EXPORT_OK =
       lucasu lucasv lucasuv lucasumod lucasvmod lucasuvmod pisano_period
       primes twin_primes semi_primes almost_primes omega_primes ramanujan_primes
       sieve_prime_cluster sieve_range prime_powers lucky_numbers
+      sieve_linear_forms sieve_linear_forms_next
       forprimes forcomposites foroddcomposites forsemiprimes foralmostprimes
       forpart forcomp forcomb forperm forderange formultiperm forsetproduct
       fordivisors forfactored forsquarefree forsquarefreeint
@@ -1858,6 +1859,50 @@ single value C<2> will find all twin primes
 will find prime quadruplets.  Note that there is no requirement that
 the list denote a constellation (a cluster with minimal distance) --
 the list C<42,92,606> is just fine.
+
+=head2 sieve_linear_forms
+
+  # m in [1,10^6] with m+1, 2m+1, and 3m+1 all prime
+  my @m = sieve_linear_forms(1, 10**6, [[1,1],[2,1],[3,1]]);
+
+  # The first 10 only
+  my @f = sieve_linear_forms(1, 10**12, [[1,1],[2,1],[3,1],[4,1]], 10);
+
+Given a range C<[low, high]> and a reference to an array of C<[a,b]> pairs,
+returns, in ascending order, every C<m> in the range for which C<a*m+b> is
+prime for all of the pairs.  Coefficients and range endpoints may be negative;
+a form is satisfied only when its value is a positive prime.
+An optional fourth argument gives the maximum number of results to return.
+At least one form, and no more than 997, must be given.
+
+In scalar context, returns the number of values that would be returned.
+
+The XS code uses a CRT wheel plus bit-table sieve, and applies when the
+arguments are native integers and the form values fit in 64 bits (32 bits
+on 32-bit Perl).  Other inputs use L<Math::Prime::Util::GMP> (0.55 or later)
+if available, and otherwise a much slower Perl sieve.
+For form values under C<2^64> the results are definitely prime, and above
+that they are BPSW probable primes (no counterexamples known).
+
+The sieve may use a large amount of memory for wide ranges with many forms,
+up to about 1.5GB.  On Perl without ithreads the sieve for the most recent
+set of forms (up to 1GB) is kept between calls until L</prime_memfree> is
+called.
+
+See also L</sieve_prime_cluster> for the case where every C<a> is 1 and the
+offsets describe a prime cluster.
+
+=head2 sieve_linear_forms_next
+
+  # OEIS A088250: least m with i*m+1 prime for all i in 1..8
+  say sieve_linear_forms_next(0, [map { [$_,1] } 1..8]);    # 512820
+
+Given C<n> and a list of C<[a,b]> pairs as in L</sieve_linear_forms>, returns
+the smallest C<m E<gt> n> for which every C<a*m+b> is prime.  Returns C<undef>
+if it can be shown that there is none, such as for the inadmissible set
+C<m, m+2, m+4> with C<n E<ge> 3>.  Otherwise the search continues until a
+solution is found, which for an admissible set is what Dickson's conjecture
+predicts, though it may take a very long time.
 
 =head2 sum_primes
 

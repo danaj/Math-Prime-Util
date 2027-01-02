@@ -34,6 +34,7 @@
 #include "cache.h"
 #include "sieve.h"
 #include "sieve_cluster.h"
+#include "sieve_linear_forms.h"
 #include "util.h"
 #include "util_bits.h"
 #include "util_math.h"
@@ -205,6 +206,9 @@ static const gmp_info_t gmp_info[] = {
   {                  "rootmod", 54, 1, R_BIGINT },
   {               "allsqrtmod", 54, 0xFF, R_BIGINT },
   {               "allrootmod", 54, 0xFF, R_BIGINT },
+
+  {       "sieve_linear_forms", 55, 0xFF, R_BIGINT },
+  {  "sieve_linear_forms_next", 55, 1, R_BIGINT },
 
   {        "is_primitive_root", 36, 1, R_BOOL },
   {             "is_semiprime", 42, 1, R_BOOL },
@@ -1686,7 +1690,49 @@ static UV xs_bit_position(pTHX_ SV *sv, const char *opname,
 /******************************************************************************/
 /******************************************************************************/
 
-MODULE = Math::Prime::Util	PACKAGE = Math::Prime::Util
+/* Read [[a1,b1],[a2,b2],...] into a mortal array.  Returns 0 if any
+ * coefficient does not fit in an IV, in which case the caller uses PP. */
+static int _lf_read_forms(pTHX_ SV* svforms, mpu_linear_form_t** forms,
+                          uint32_t* nforms, const char* name)
+{
+  AV *av, *pair;
+  SV **svp, **svc;
+  mpu_linear_form_t *f;
+  Size_t i, j, n;
+  int native = 1;
+
+  SvGETMAGIC(svforms);
+  CHECK_ARRAYREF1(svforms, name);
+  av = (AV*) SvRV(svforms);
+  n = av_count(av);
+  if (n == 0)  croak("%s: at least one [a,b] form is required", name);
+  if (n > 997) croak("%s: too many forms", name);
+  f = (mpu_linear_form_t*) SvPVX(sv_2mortal(newSV(n * sizeof(mpu_linear_form_t))));
+
+  for (i = 0; i < n; i++) {
+    svp = av_fetch(av, i, 0);
+    if (svp != 0)  SvGETMAGIC(*svp);
+    if (svp == 0 || !SvROK(*svp) || SvTYPE(SvRV(*svp)) != SVt_PVAV ||
+        av_count((AV*)SvRV(*svp)) != 2)
+      croak("%s: each form must be an [a,b] array reference", name);
+    pair = (AV*) SvRV(*svp);
+    for (j = 0; j < 2; j++) {
+      UV v = 0;
+      int status;
+      svc = av_fetch(pair, j, 0);
+      if (svc == 0)  croak("%s: each form must be an [a,b] array reference", name);
+      status = _validate_and_set(&v, aTHX_ *svc, IFLAG_ANY);
+      if (status == 0 || (status == 1 && v > (UV)IV_MAX))  native = 0;
+      if (j == 0)  f[i].a = (IV)v;
+      else         f[i].b = (IV)v;
+    }
+  }
+  *forms = f;
+  *nforms = (uint32_t)n;
+  return native;
+}
+
+MODULE = Math::Prime::Util  PACKAGE = Math::Prime::Util
 
 PROTOTYPES: ENABLE
 
@@ -2510,6 +2556,73 @@ sieve_prime_cluster(IN SV* svlo, IN SV* svhi, ...)
       /* PP removes an explicit zero before calling older GMP backends. */
       DISPATCHPP_RETURN_GMPIF(!leading_zero);
     }
+
+void
+sieve_linear_forms(IN SV* svlo, IN SV* svhi, IN SV* svforms, IN SV* svlimit = NULL)
+  PREINIT:
+    mpu_linear_form_t *forms;
+    uint32_t nf;
+    UV lo, hi, limit, i, n;
+    int native, lostatus, histatus, status;
+  PPCODE:
+    native = _lf_read_forms(aTHX_ svforms, &forms, &nf, SUBNAME);
+    limit = MPU_LF_NO_LIMIT;
+    if (svlimit != NULL) {
+      SvGETMAGIC(svlimit);
+      if (SvOK(svlimit) &&
+          _validate_and_set(&limit, aTHX_ svlimit, IFLAG_NONNEG) != 1)
+        limit = MPU_LF_NO_LIMIT;
+    }
+    lostatus = _validate_and_set(&lo, aTHX_ svlo, IFLAG_ANY);
+    histatus = _validate_and_set(&hi, aTHX_ svhi, IFLAG_ANY);
+    status = MPU_LF_OVERFLOW;    /* Means "use PP" unless a sieve succeeds */
+    n = 0;
+    if (native && lostatus != 0 && histatus != 0) {
+      if ((lostatus == -1 || lo <= (UV)IV_MAX) &&
+          (histatus == -1 || hi <= (UV)IV_MAX)) {
+        IV *list = sieve_linear_forms((IV)lo, (IV)hi, nf, forms, limit, &n, &status);
+        if (list != 0) {
+          if (GIMME_V == G_ARRAY) {
+            EXTEND(SP, (EXTEND_TYPE)n);
+            for (i = 0; i < n; i++)
+              PUSHs(sv_2mortal(newSViv(list[i])));
+          }
+          Safefree(list);
+        }
+      } else if (lostatus == 1 && histatus == 1) {
+        UV *list = sieve_linear_forms_uv(lo, hi, nf, forms, limit, &n, &status);
+        if (list != 0) {
+          if (GIMME_V == G_ARRAY) {
+            EXTEND(SP, (EXTEND_TYPE)n);
+            for (i = 0; i < n; i++)
+              PUSHs(sv_2mortal(newSVuv(list[i])));
+          }
+          Safefree(list);
+        }
+      }
+    }
+    if (status < 0)
+      DISPATCHPP_RETURN();
+    if (GIMME_V != G_ARRAY)
+      XSRETURN_UV(n);
+
+void
+sieve_linear_forms_next(IN SV* svn, IN SV* svforms)
+  PREINIT:
+    mpu_linear_form_t *forms;
+    uint32_t nf;
+    UV n;
+    IV m;
+    int native, nstatus, status;
+  PPCODE:
+    native = _lf_read_forms(aTHX_ svforms, &forms, &nf, SUBNAME);
+    nstatus = _validate_and_set(&n, aTHX_ svn, IFLAG_ANY);
+    if (native && nstatus != 0 && (nstatus == -1 || n < (UV)IV_MAX)) {
+      status = find_first_linear_form_prime((IV)n + 1, nf, forms, &m);
+      if (status == MPU_LF_OK)    XSRETURN_IV(m);
+      if (status == MPU_LF_NONE)  XSRETURN_UNDEF;
+    }
+    DISPATCHPP_RETURN();
 
 void is_pseudoprime(IN SV* svn, ...)
   ALIAS:

@@ -5,6 +5,7 @@
 #include "ptypes.h"
 #include "cache.h"
 #include "sieve.h"
+#include "sieve_linear_forms.h"
 #include "constants.h"   /* _MPU_FILL_EXTRA_N and _MPU_INITIAL_CACHE_SIZE */
 
 #include "threadlock.h"
@@ -186,6 +187,8 @@ void prime_memfree(void)
   /* MPUassert(mutex_init == 1, "cache mutexes have not been initialized"); */
   if (mutex_init == 0) return;
 
+  sieve_linear_forms_clear_cache();
+
   MUTEX_LOCK(&segment_mutex);
   /* Don't free if another thread is using it */
   if ( (prime_segment != 0) && (prime_segment_is_available) ) {\
@@ -220,4 +223,6 @@ void _prime_memfreeall(void)
   if (prime_segment != 0)
     Safefree(prime_segment);
   prime_segment = 0;
+
+  sieve_linear_forms_clear_cache();
 }

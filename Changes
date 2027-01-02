@@ -12,6 +12,8 @@ Revision history for Perl module Math::Prime::Util
 
     [ADDED]
 
+    - sieve_linear_forms(lo,hi,\@F[,k]) m where every a*m+b is prime
+    - sieve_linear_forms_next(n,\@F)    next such m after n
     - is_higgs_prime(n)               is n a Higgs prime (exponent 2)
     - bitand(x,y)                     bitwise AND of |x| and |y|
     - bitor(x,y)                      bitwise OR of |x| and |y|

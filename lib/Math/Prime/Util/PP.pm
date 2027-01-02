@@ -1147,6 +1147,578 @@ sub sieve_prime_cluster {
   @p;
 }
 
+################################################################################
+# Linear forms: values of m where f_i(m) = a_i*m + b_i is prime for every
+# [a_i, b_i] in a list.
+#
+# Algebraically:
+#   1. Restrict m to the closed interval where every f_i(m) >= 2.
+#   2. Eliminate constant forms and non-coprime forms (gcd(a, b) > 1).
+#   3. For each prime p <= depth, compute the forbidden residue set
+#        B_p = { -b_i * a_i^(-1) mod p : p does not divide a_i }
+#      and surviving count |S_p| = p - |B_p|:
+#        - |S_p| = 0: obstructed (no m with every f_i(m) > p can survive).
+#        - |S_p| = 1: deterministic (m == r_p mod p); combine via CRT into the
+#                     affine lattice m = c + M*t.
+#        - 2 <= |S_p| < p: sieving prime; pull B_p back along t -> c + M*t as
+#                     B'_p = { (r - c) * M^(-1) mod p : r in B_p }.
+#   4. Partition [lo, hi] into the disjoint union
+#        [lo, mid_lo - 1] U [mid_lo, mid_hi] U [mid_hi + 1, hi]
+#      where [mid_lo, mid_hi] is where every f_i(m) > max_sieve_prime.  Test
+#      the boundary intervals directly (they hold values equal to sieving
+#      primes) and bit-sieve the middle interval over the lattice t.
+
+# Precomputed set-bit positions (0..7) for each byte value.
+my @_LF_SET_BITS = map {
+  my $byte = $_;
+  [grep { $byte & (1 << $_) } 0 .. 7];
+} 0 .. 255;
+
+# Compare two validated integers without floating-point rounding on plain
+# decimal strings larger than native word size.  Returns -1, 0, or 1.
+sub _lf_cmp {
+  my ($x, $y) = @_;
+  return Msubint($x, $y) <=> 0;
+}
+
+# Validate and deduplicate the list of [coeff, const] linear forms.
+sub _lf_forms {
+  my ($name, $forms) = @_;
+  croak "$name: expected array reference" unless ref($forms) eq 'ARRAY';
+  croak "$name: at least one [a,b] form is required" unless @$forms;
+  croak "$name: too many forms" if @$forms > 997;
+
+  my (@unique_forms, %seen);
+  for my $form (@$forms) {
+    croak "$name: each form must be an [a,b] array reference"
+      unless ref($form) eq 'ARRAY' && @$form == 2;
+    my ($coeff, $const) = @$form;
+    validate_integer($coeff);
+    validate_integer($const);
+    push @unique_forms, [$coeff, $const] unless $seen{"$coeff,$const"}++;
+  }
+  return \@unique_forms;
+}
+
+# Intersect [lo, hi] (hi undef = unbounded) with the half-lines where every
+# form satisfies coeff*m + const >= $min_val (default 2).
+# Returns an empty list if the intersection is empty.
+sub _lf_clamp {
+  my ($lo, $hi, $forms, $min_val) = @_;
+  $min_val = 2 unless defined $min_val;
+
+  for my $form (@$forms) {
+    my ($coeff, $const) = @$form;
+    if ($coeff == 0) {
+      return if _lf_cmp($const, $min_val) < 0;
+    } elsif ($coeff > 0) {
+      # coeff*m + const >= min_val  <=>  m >= ceil((min_val - const) / coeff)
+      my $min_m = Mcdivint(Msubint($min_val, $const), $coeff);
+      $lo = $min_m if _lf_cmp($min_m, $lo) > 0;
+    } else {
+      # coeff*m + const >= min_val  <=>  m <= floor((const - min_val) / (-coeff))
+      my $max_m = Mdivint(Msubint($const, $min_val), Mnegint($coeff));
+      $hi = $max_m if !defined $hi || _lf_cmp($max_m, $hi) < 0;
+    }
+  }
+  return if defined $hi && _lf_cmp($lo, $hi) > 0;
+  return ($lo, $hi);
+}
+
+# Order forms once to minimize expected primality-test cost c_i / (1 - p_i):
+# test shorter digit lengths first (much smaller c_i), breaking ties by larger
+# magnitude (slightly smaller prime probability p_i).
+sub _lf_order_forms {
+  my ($forms, $lo) = @_;
+  return @$forms if @$forms <= 1;
+
+  my @scored;
+  for my $form (@$forms) {
+    my $abs_str = "" . Mmuladdint($form->[0], $lo, $form->[1]);
+    $abs_str =~ s/^-//;
+    push @scored, [length($abs_str), $abs_str, $form];
+  }
+  return map { $_->[2] } sort {
+    $a->[0] <=> $b->[0] || $b->[1] cmp $a->[1]
+  } @scored;
+}
+
+# Directly test every m in bounded [lo, hi] using lazy incremental evaluation.
+# Returns 1 if $found requested an early stop, 0 otherwise.
+sub _lf_direct {
+  my ($lo, $hi, $forms, $found) = @_;
+  my @ordered = _lf_order_forms($forms, $lo);
+  my @coeffs  = map { $_->[0] } @ordered;
+  my @consts  = map { $_->[1] } @ordered;
+  my (@vals, @last_m);
+
+  for (my $m = $lo; _lf_cmp($m, $hi) <= 0; $m = Maddint($m, 1)) {
+    my $all_prime = 1;
+    for my $i (0 .. $#ordered) {
+      my $val;
+      if (!defined $vals[$i]) {
+        $val = Mmuladdint($coeffs[$i], $m, $consts[$i]);
+      } else {
+        my $step = Msubint($m, $last_m[$i]);
+        $val = ($step == 1)
+          ? Maddint($vals[$i], $coeffs[$i])
+          : Mmuladdint($coeffs[$i], $step, $vals[$i]);
+      }
+      $vals[$i]   = $val;
+      $last_m[$i] = $m;
+      unless (Mis_prime($val)) {
+        $all_prime = 0;
+        last;
+      }
+    }
+    return 1 if $all_prime && $found->($m);
+  }
+  return 0;
+}
+
+# Classify primes <= $depth against coprime forms (gcd(coeff, const) == 1).
+# Returns (\@patterns, \@stride_congs, $collapsed_prime):
+#   - \@patterns:        [$prime, \@bad_residues] with 2 <= surviving < $prime
+#   - \@stride_congs:    [$allowed_residue, $prime] where exactly 1 survives
+#   - $collapsed_prime:  defined when some prime forbids every residue of m
+sub _lf_patterns {
+  my ($forms, $depth) = @_;
+  my (@patterns, @stride_congs);
+
+  for my $prime (@{Mprimes($depth)}) {
+    my $p = ("" . $prime) + 0;
+    my $bad_seen  = '';
+    my $bad_count = 0;
+    my @bad;
+    # Self-inverses mod p: 1^(-1) == 1 and (-1)^(-1) == -1.
+    my %inv_cache = (1 => 1, ($p - 1) => $p - 1);
+
+    for my $form (@$forms) {
+      my $coeff_mod = Mmodint($form->[0], $prime);
+      next unless $coeff_mod;
+      my $const_mod = Mmodint($form->[1], $prime);
+      my $bad_res;
+      if ($const_mod == 0) {
+        $bad_res = 0;
+      } else {
+        my $neg_const = Msubint($prime, $const_mod);
+        my $inv = $inv_cache{$coeff_mod};
+        unless (defined $inv) {
+          $inv = $inv_cache{$coeff_mod} = Minvmod($coeff_mod, $prime);
+        }
+        $bad_res = ("" . Mmulmod($neg_const, $inv, $prime)) + 0;
+      }
+
+      next if vec($bad_seen, $bad_res, 1);
+      vec($bad_seen, $bad_res, 1) = 1;
+      push @bad, $bad_res;
+      return ([], [], $prime) if ++$bad_count == $p;
+    }
+
+    next unless $bad_count;
+    if ($bad_count == $p - 1) {
+      my $allowed = 0;
+      $allowed++ while vec($bad_seen, $allowed, 1);
+      push @stride_congs, [$allowed, $prime];
+    } else {
+      push @patterns, [$p, \@bad];
+    }
+  }
+  return (\@patterns, \@stride_congs, undef);
+}
+
+# Combine single-residue congruences m == r (mod p) via CRT into m == c (mod M).
+sub _lf_stride {
+  my ($stride_congs) = @_;
+  my ($offset, $stride) = (0, 1);
+  for my $cong (@$stride_congs) {
+    my ($residue, $prime) = @$cong;
+    if ($stride == 1) {
+      $offset = $residue;
+      $stride = $prime;
+    } else {
+      $offset = Mchinese([$offset, $stride], [$residue, $prime]);
+      $stride = Mmulint($stride, $prime);
+    }
+  }
+  return ($offset, $stride);
+}
+
+# Pull forbidden m-residues back along the affine bijection m = c + M*t:
+#   t == (r - c) * M^(-1) (mod p).
+# Every prime in @$patterns is coprime to M (primes dividing M were absorbed
+# into @stride_congs), so M^(-1) mod p always exists.
+sub _lf_remap_patterns {
+  my ($patterns, $offset, $stride) = @_;
+  my @remapped;
+  for my $entry (@$patterns) {
+    my ($prime, $bad_list) = @$entry;
+    my $offset_mod = ("" . Mmodint($offset, $prime)) + 0;
+    my $inv_stride = Minvmod(Mmodint($stride, $prime), $prime);
+    my @new_bad = map {
+      # Keep difference in [0, $prime - 1] without negative modulo or overflow.
+      my $diff = ($_ >= $offset_mod) ? $_ - $offset_mod : $_ + ($prime - $offset_mod);
+      ("" . Mmulmod($diff, $inv_stride, $prime)) + 0;
+    } @$bad_list;
+    push @remapped, [$prime, \@new_bad];
+  }
+  return \@remapped;
+}
+
+# Build a $prime-byte LSB-first bitmask (period 8*$prime bits) aligned to
+# residue $phase (mod $prime): bit i is 1 iff ($phase + i) mod $prime is allowed.
+# Precondition: $prime is odd, so gcd(8, $prime) == 1 and the period is exact.
+sub _lf_build_prime_mask {
+  my ($prime, $bad_list, $phase) = @_;
+  $phase = 0 unless defined $phase;
+  my $total_bits = $prime << 3;
+  my $mask;
+
+  if (@$bad_list > ($prime >> 1)) {
+    my $is_bad = '';
+    vec($is_bad, $_, 1) = 1 for @$bad_list;
+    $mask = "\x00" x $prime;
+    for my $res (0 .. $prime - 1) {
+      next if vec($is_bad, $res, 1);
+      my $first = ($res >= $phase) ? $res - $phase : $res + ($prime - $phase);
+      for (my $bit = $first; $bit < $total_bits; $bit += $prime) {
+        vec($mask, $bit, 1) = 1;
+      }
+    }
+  } else {
+    $mask = "\xFF" x $prime;
+    for my $res (@$bad_list) {
+      my $first = ($res >= $phase) ? $res - $phase : $res + ($prime - $phase);
+      for (my $bit = $first; $bit < $total_bits; $bit += $prime) {
+        vec($mask, $bit, 1) = 0;
+      }
+    }
+  }
+  return $mask;
+}
+
+# Rotate a $prime-byte LSB-first bitmask left (toward bit 0) by $shift bits (0..7).
+sub _lf_rotate_mask {
+  my ($base, $prime, $shift) = @_;
+  return $base unless $shift;
+  my @bytes  = unpack('C*', $base);
+  my $rshift = 8 - $shift;
+  my @rotated;
+  $#rotated = $prime - 1;
+  for my $i (0 .. $prime - 2) {
+    $rotated[$i] = ($bytes[$i] >> $shift) | (($bytes[$i + 1] << $rshift) & 0xFF);
+  }
+  $rotated[$prime - 1] = ($bytes[$prime - 1] >> $shift) | (($bytes[0] << $rshift) & 0xFF);
+  return pack('C*', @rotated);
+}
+
+# Segmented bit-sieve over [lo, hi] (hi undef = unbounded), assuming every form
+# value in this range strictly exceeds every prime in @$patterns.
+# Invokes $found->($m) for each solution; returns 1 if stopped early, else 0.
+sub _lf_sieve {
+  my ($lo, $hi, $forms, $patterns, $found, $wheel_cap) = @_;
+  $wheel_cap = 6000 unless defined $wheel_cap;
+
+  my $remaining = defined $hi ? Maddint(Msubint($hi, $lo), 1) : undef;
+  return 0 if defined $remaining && _lf_cmp($remaining, 0) <= 0;
+
+  my @ordered       = _lf_order_forms($forms, $lo);
+  my @coeffs        = map { $_->[0] } @ordered;
+  my @consts        = map { $_->[1] } @ordered;
+  my $last_form_idx = $#ordered;
+
+  # Compute initial phases once and merge the smallest primes into a wheel.
+  # Every prime in @$patterns is odd (2 either collapses or enters CRT stride).
+  my (@wheel_primes, @sieve_entries);
+  my $wheel_mod = 1;
+  for my $entry (@$patterns) {
+    my ($prime, $bad_list) = @$entry;
+    my $phase = ("" . Mmodint($lo, $prime)) + 0;
+    if (!@sieve_entries && $prime <= int($wheel_cap / $wheel_mod)) {
+      push @wheel_primes, [$prime, $bad_list, $phase];
+      $wheel_mod *= $prime;
+    } else {
+      # [$prime, $bad_list, $phase, $base_mask, \@rotated_masks]
+      push @sieve_entries, [$prime, $bad_list, $phase, undef, []];
+    }
+  }
+
+  # Build one wheel period ($wheel_mod bytes = 8*$wheel_mod bits) aligned to $lo.
+  my $wheel_once = "\xFF" x $wheel_mod;
+  for my $wp (@wheel_primes) {
+    my ($prime, $bad_list, $phase) = @$wp;
+    $wheel_once &= _lf_build_prime_mask($prime, $bad_list, $phase) x int($wheel_mod / $prime);
+  }
+
+  my $max_seg_bytes = 16384;  # 131,072 candidates per segment (16 KiB bitmask)
+  my $seg_bytes     = 128;    # Start at 1,024 candidates for quick early hits
+  my $wheel_pos     = @wheel_primes ? 0 : $wheel_mod;
+  my $max_reps      = int($max_seg_bytes / $wheel_mod);
+  $max_reps = 1 if $max_reps < 1;
+  my $wheel_reps = 1 + int(($seg_bytes - 1) / $wheel_mod);
+
+  while (1) {
+    my ($candidates, $batch_bytes, $batch_size);
+    my $is_last = 0;
+
+    if ($wheel_pos < $wheel_mod) {
+      # Walk the first wheel period in growing chunks to avoid overshooting early hits.
+      my $wheel_left = $wheel_mod - $wheel_pos;
+      $batch_bytes = ($wheel_left < $seg_bytes) ? $wheel_left : $seg_bytes;
+      $batch_size  = $batch_bytes << 3;
+      if (defined $remaining && _lf_cmp($remaining, $batch_size) <= 0) {
+        $batch_size  = ("" . $remaining) + 0;
+        $batch_bytes = ($batch_size + 7) >> 3;
+        $is_last     = 1;
+      }
+      $candidates = substr($wheel_once, $wheel_pos, $batch_bytes);
+      $wheel_pos += $batch_bytes;
+    } else {
+      # Subsequent segments are multiples of 8*$wheel_mod, keeping wheel phase fixed.
+      my $full_bytes = $wheel_reps * $wheel_mod;
+      $batch_bytes   = $full_bytes;
+      $batch_size    = $full_bytes << 3;
+      my $need_slice = 0;
+      if (defined $remaining && _lf_cmp($remaining, $batch_size) <= 0) {
+        $batch_size  = ("" . $remaining) + 0;
+        $batch_bytes = ($batch_size + 7) >> 3;
+        $need_slice  = ($batch_bytes < $full_bytes);
+        $is_last     = 1;
+      }
+      $candidates = $need_slice
+        ? substr($wheel_once x $wheel_reps, 0, $batch_bytes)
+        : ($wheel_once x $wheel_reps);
+      if (!$is_last && $wheel_reps < $max_reps) {
+        $wheel_reps *= 2;
+        $wheel_reps = $max_reps if $wheel_reps > $max_reps;
+      }
+    }
+
+    for my $entry (@sieve_entries) {
+      my ($prime, $bad_list, $phase) = @$entry;
+      # Sparse iff @$bad_list * $batch_size < 200 * $prime (written to avoid overflow).
+      my $max_sparse = int((200 * $prime - 1) / $batch_size);
+      if (@$bad_list <= $max_sparse) {
+        for my $res (@$bad_list) {
+          my $idx = ($res >= $phase) ? $res - $phase : $res + ($prime - $phase);
+          for (; $idx < $batch_size; $idx += $prime) {
+            vec($candidates, $idx, 1) = 0;
+          }
+        }
+      } else {
+        # Dense prime: AND a lazily cached byte-aligned bit rotation.
+        my $shift    = $phase & 7;
+        my $byte_off = $phase >> 3;
+        my $rot      = $entry->[4][$shift];
+        unless (defined $rot) {
+          my $base = $entry->[3];
+          unless (defined $base) {
+            $base = $entry->[3] = _lf_build_prime_mask($prime, $bad_list);
+          }
+          $rot = $entry->[4][$shift] = _lf_rotate_mask($base, $prime, $shift);
+        }
+        my $repeats = 1 + int(($batch_bytes + $byte_off - 1) / $prime);
+        $candidates &= substr($rot x $repeats, $byte_off, $batch_bytes);
+      }
+
+      if (!$is_last) {
+        my $next_phase = $phase + ($batch_size % $prime);
+        $entry->[2] = ($next_phase >= $prime) ? $next_phase - $prime : $next_phase;
+      }
+    }
+
+    # Clear unused high bits in the final byte when $batch_size % 8 != 0.
+    my $tail_bits = $batch_size & 7;
+    if ($tail_bits) {
+      substr($candidates, -1, 1) =
+        chr(ord(substr($candidates, -1, 1)) & ((1 << $tail_bits) - 1));
+    }
+
+    # Test survivors using lazy per-segment bases (coeff*$lo + const).
+    my @seg_bases;
+    while ($candidates =~ /[^\x00]/g) {
+      my $byte_idx    = pos($candidates) - 1;
+      my $base_offset = $byte_idx << 3;
+      for my $bit (@{$_LF_SET_BITS[ord(substr($candidates, $byte_idx, 1))]}) {
+        my $offset    = $base_offset + $bit;
+        my $all_prime = 1;
+        for my $i (0 .. $last_form_idx) {
+          my $base = defined $seg_bases[$i]
+            ? $seg_bases[$i]
+            : ($seg_bases[$i] = Mmuladdint($coeffs[$i], $lo, $consts[$i]));
+          my $val = $offset ? Mmuladdint($coeffs[$i], $offset, $base) : $base;
+          unless (Mis_prime($val)) {
+            $all_prime = 0;
+            last;
+          }
+        }
+        if ($all_prime) {
+          my $m = $offset ? Maddint($lo, $offset) : $lo;
+          return 1 if $found->($m);
+        }
+      }
+    }
+
+    return 0 if $is_last;
+    $lo        = Maddint($lo, $batch_size);
+    $remaining = Msubint($remaining, $batch_size) if defined $remaining;
+    $seg_bytes *= 2 if $seg_bytes < $max_seg_bytes;
+  }
+}
+
+# Call $found->($m) for each solution m in [lo, hi] in ascending order until it
+# returns true.  hi may be undef (unbounded).  Returns 1 if stopped early, else 0.
+sub _lf_search {
+  my ($lo, $hi, $forms, $found) = @_;
+  ($lo, $hi) = _lf_clamp($lo, $hi, $forms) or return 0;
+
+  # Reduce constant and non-coprime forms:
+  #   - A constant form (coeff == 0) must itself be prime.
+  #   - If g = gcd(coeff, const) > 1, then coeff*m + const is prime only when
+  #     it equals g (with g prime), leaving at most one integer solution m.
+  my @active_forms;
+  for my $form (@$forms) {
+    my ($coeff, $const) = @$form;
+    if ($coeff == 0) {
+      return 0 unless Mis_prime($const);
+      next;
+    }
+    my $gcd = Mgcd($coeff, $const);
+    if ($gcd == 1) {
+      push @active_forms, $form;
+      next;
+    }
+    my $diff = Msubint($gcd, $const);
+    my ($num, $den) = $coeff < 0
+      ? (Mnegint($diff), Mnegint($coeff))
+      : ($diff, $coeff);
+    return 0 unless Mis_prime($gcd) && Mmodint($num, $den) == 0;
+    my $m = Mdivint($num, $den);
+    return 0 if _lf_cmp($m, $lo) < 0 || (defined $hi && _lf_cmp($m, $hi) > 0);
+    return _lf_direct($m, $m, $forms, $found);
+  }
+
+  # All forms were prime constants, so every m in [lo, hi] is a solution.
+  if (!@active_forms) {
+    for (my $m = $lo; !defined $hi || _lf_cmp($m, $hi) <= 0; $m = Maddint($m, 1)) {
+      return 1 if $found->($m);
+    }
+    return 0;
+  }
+
+  my $width = defined $hi ? Maddint(Msubint($hi, $lo), 1) : undef;
+  return _lf_direct($lo, $hi, \@active_forms, $found)
+    if defined $width && _lf_cmp($width, 64) <= 0;
+
+  my $depth;
+  if (defined $width && _lf_cmp($width, 20000) < 0) {
+    $depth = 100;
+  } elsif (!defined $width || _lf_cmp($width, 500000) >= 0) {
+    # Deeper sieving pays off when all values exceed 20 digits (costly Mis_prime).
+    my $all_large = 1;
+    for my $form (@active_forms) {
+      if (length("" . Mmuladdint($form->[0], $lo, $form->[1])) <= 20) {
+        $all_large = 0;
+        last;
+      }
+    }
+    $depth = $all_large ? 4000 : 1000;
+  } else {
+    $depth = 1000;
+  }
+  $depth = scalar(@active_forms) if @active_forms > $depth;
+
+  my ($patterns, $stride_congs, $collapsed_prime) = _lf_patterns(\@active_forms, $depth);
+  my $max_sieve_prime = defined $collapsed_prime ? $collapsed_prime : 0;
+  if (@$patterns && $patterns->[-1][0] > $max_sieve_prime) {
+    $max_sieve_prime = $patterns->[-1][0];
+  }
+  if (@$stride_congs && $stride_congs->[-1][1] > $max_sieve_prime) {
+    $max_sieve_prime = $stride_congs->[-1][1];
+  }
+
+  # Isolate the interior where every form value exceeds $max_sieve_prime.
+  # If empty, every m in [lo, hi] has some form <= P (with hi - lo <= 2P - 3).
+  my ($mid_lo, $mid_hi) = _lf_clamp($lo, $hi, \@active_forms, Maddint($max_sieve_prime, 1));
+  return _lf_direct($lo, $hi, \@active_forms, $found) unless defined $mid_lo;
+
+  # 1. Low boundary: [lo, mid_lo - 1].
+  if (_lf_cmp($mid_lo, $lo) > 0) {
+    return 1 if _lf_direct($lo, Msubint($mid_lo, 1), \@active_forms, $found);
+  }
+
+  # 2. Interior: [mid_lo, mid_hi], reduced to the CRT lattice m = c + M*t.
+  if (!defined $collapsed_prime) {
+    my ($stride_offset, $stride) = _lf_stride($stride_congs);
+    my $has_stride = ($stride > 1);
+    my ($step_lo, $step_hi) = $has_stride
+      ? (Mcdivint(Msubint($mid_lo, $stride_offset), $stride),
+         defined $mid_hi ? Mdivint(Msubint($mid_hi, $stride_offset), $stride) : undef)
+      : ($mid_lo, $mid_hi);
+
+    if (!defined $step_hi || _lf_cmp($step_lo, $step_hi) <= 0) {
+      my (@step_forms, $on_step_found);
+      if ($has_stride) {
+        @step_forms = map {
+          [Mmulint($_->[0], $stride), Mmuladdint($_->[0], $stride_offset, $_->[1])]
+        } @active_forms;
+        $on_step_found = sub { $found->(Mmuladdint($stride, $_[0], $stride_offset)) };
+      } else {
+        @step_forms    = @active_forms;
+        $on_step_found = $found;
+      }
+
+      my $step_width = defined $step_hi ? Maddint(Msubint($step_hi, $step_lo), 1) : undef;
+      if (defined $step_width && _lf_cmp($step_width, 64) <= 0) {
+        return 1 if _lf_direct($step_lo, $step_hi, \@step_forms, $on_step_found);
+      } else {
+        my $step_patterns = $has_stride
+          ? _lf_remap_patterns($patterns, $stride_offset, $stride)
+          : $patterns;
+        my $wheel_cap = (defined $step_width && _lf_cmp($step_width, 20000) < 0) ? 400 : 6000;
+        return 1 if _lf_sieve($step_lo, $step_hi, \@step_forms, $step_patterns, $on_step_found, $wheel_cap);
+      }
+    }
+  }
+
+  # 3. High boundary: [mid_hi + 1, hi].
+  if (defined $hi && _lf_cmp($mid_hi, $hi) < 0) {
+    return 1 if _lf_direct(Maddint($mid_hi, 1), $hi, \@active_forms, $found);
+  }
+
+  return 0;
+}
+
+sub sieve_linear_forms {
+  my ($lo, $hi, $forms, $limit) = @_;
+  validate_integer($lo);
+  validate_integer($hi);
+  validate_integer_nonneg($limit) if defined $limit;
+  $forms = _lf_forms('sieve_linear_forms', $forms);
+
+  my @results;
+  if (_lf_cmp($lo, $hi) <= 0 && !(defined $limit && $limit == 0)) {
+    _lf_search($lo, $hi, $forms, sub {
+      push @results, $_[0];
+      return defined $limit && @results >= $limit;
+    });
+  }
+  return @results;
+}
+
+sub sieve_linear_forms_next {
+  my ($n, $forms) = @_;
+  validate_integer($n);
+  $forms = _lf_forms('sieve_linear_forms_next', $forms);
+
+  my $next;
+  _lf_search(Maddint($n, 1), undef, $forms, sub {
+    $next = $_[0];
+    return 1;
+  });
+  return $next;
+}
+
 sub prime_powers {
   my($low,$high) = _parse_range_args("prime_powers",2,@_);
 

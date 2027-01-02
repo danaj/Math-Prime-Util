@@ -81,6 +81,8 @@ Tags:
   ramanujan_primes([start,] end)      array ref of Ramanujan primes
   sieve_prime_cluster(start, end, @C) list of prime k-tuples
   sieve_range(n, width, depth)        sieve out small factors to depth
+  sieve_linear_forms(lo, hi, \@F [,k]) m where every a*m+b in F is prime
+  sieve_linear_forms_next(n, \@F)     next such m > n
   next_prime(n)                       next prime > n
   prev_prime(n)                       previous prime < n
   next_prime_power(n)                 next prime power > n

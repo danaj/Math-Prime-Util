@@ -123,6 +123,8 @@ sieve.h
 sieve.c
 sieve_cluster.h
 sieve_cluster.c
+sieve_linear_forms.h
+sieve_linear_forms.c
 sort.h
 sort.c
 strint.h
@@ -223,6 +225,7 @@ t/11-semiprimes.t
 t/11-twinprimes.t
 t/11-sumprimes.t
 t/11-clusters.t
+t/11-linearforms.t
 t/11-almostprimes.t
 t/11-omegaprimes.t
 t/11-safeprimes.t
@@ -350,6 +353,7 @@ t/92-release-pod-coverage.t
 t/93-release-spelling.t
 t/94-weaken.t
 t/97-synopsis.t
+xt/linearforms.t
 xt/A003459.pl
 xt/allrootmod.pl
 xt/almost-primes-big.pl
