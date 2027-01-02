@@ -1664,12 +1664,16 @@ range end is used, unless the range is so small that walking it is faster.
 
 =head2 semiprime_count_approx
 
-Returns an approximation to the semiprime count of C<n>.
-This returns quickly and is square root accurate for native size inputs.
+Returns an approximation to the semiprime count of C<n>.  The result is
+exact through 623.  For larger native inputs the observed error is
+typically a small fraction of C<sqrt(n)>.
 
-The series of Crisan and Erban (2020) is used with a maximum of 19 terms.
-Truncation is performed at empirical good crossovers.  Clamping is done
-as needed at crossovers to ensure monotonic results.
+Both XS and pure Perl use the series of Crisan and Erban (2020) with
+up to 19 terms.  Each additional term is introduced gradually around
+an empirically chosen crossover to keep the estimate smooth.
+For inputs beyond C<2^64>, the pure Perl implementation continues the
+19-term series from the known count at C<2^64>.  The accuracy of this
+approximation is limited by the series, even for arbitrary-size inputs.
 
 
 =head2 almost_primes
@@ -1967,10 +1971,12 @@ end after C<N> iterations, but much more efficiently.
 
 =head2 nth_semiprime_approx
 
-Returns an approximation to the Nth semiprime.  The approximation is
-orders of magnitude better than the simple C<n log n / log log n>
-approximation for large C<n>.  E.g. for C<n=10^12> the simple estimate
-is within 3.6%, but this function is within 0.000012%.
+Returns an approximation to the Nth semiprime, or C<undef> for index
+zero.  The first 190 values are exact.  For larger indices, both XS
+and pure Perl refine an initial estimate by inverting
+L</semiprime_count_approx>.  For example, at C<n=10^12> the simple
+C<n log n / log log n> estimate is within 3.6%, while this function
+is within 0.000012%.
 
 =head2 nth_almost_prime
 

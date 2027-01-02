@@ -285,7 +285,7 @@ UV semiprime_count_range(UV lo, UV hi)
   return semiprime_count(hi) - semiprime_count(lo-1);
 }
 
-UV semiprime_count_approx(UV n) {
+static UV _semiprime_estimate(UV n) {
   UV i;
 
   if (n <= _semiprimelist[NSEMIPRIMELIST-1]) {
@@ -299,7 +299,8 @@ UV semiprime_count_approx(UV n) {
     /* Crisan and Erban (2020)  https://arxiv.org/abs/2006.16491 */
     UV L, res;
     double logn = log(n), loglogn = log(logn);
-    double series = 0, den = 1, mc;
+    double series = 0, den = 1, fac = 1, w = 0, offset = 0;
+    double estimate;
     static const double C[19] = {
          0.26149721284764278375L,
         -2.0710850628855780875L,
@@ -329,7 +330,7 @@ UV semiprime_count_approx(UV n) {
         -93682567786528911.9L,
         -2970838770257639695.3L,
         -100274471240063911725.1L };   /* ~ C_18 */
-    /* We will use C[0] to C[L-1].  Hence L must be 19 or less. */
+    /* Empirical crossovers.  Keep in sync with PP::_semiprime_estimate. */
     static const double CROSS[15] =
      {     632, 9385, 136411, 4610076, 66358000, 440590000, 2557200000.0, 53032001000.0, 1151076796431.0L, 20416501389724.0L,
         165815501587300.0L,    /* Below this L = 13, Above this L = 14 */
@@ -338,31 +339,62 @@ UV semiprime_count_approx(UV n) {
      192558867109258424.0L,    /* Cross from L = 16 to 17 */
     1757883874953032448.0L };  /* Cross from L = 17 to 18 */
 
-    static const double mincount[16] =
-     { 82, 195, 2485,  31446,  906319, 11741185,  72840337,  398702652,    7538564737.0L,  150382042176.0L,  2482510001499.0L,  19204997230933.0L,  106211451717048.0L,  2094735089989940.0L,  19282342825922188.0L,  168996486318315136.0L };
-
-    /* Pick truncation point, note L can be one higher than the value below*/
-    for (L = 3; L <= 17 && (double)n >= CROSS[L-3]; L++)  ;
-
-    /* Calculate truncated asymptotic value */
-    for (i = 1; i <= L; i++) {
-      series += factorial(i-1) * (loglogn / den);
-      series += C[i-1] / den;
-      den *= logn;
+    /* Blend in term L over [b/2, 2b].  The intervals don't overlap.
+     * The weight is 1/2 at b and has zero slope at both ends. */
+    for (L = 3; L <= 17 && (double)n >= 2 * CROSS[L-3]; L++)  ;
+    if (L <= 17) {
+      double b = CROSS[L-3];
+      if ((double)n > b/2)
+        w = (2.0*n - b) / (n + b);
     }
-    res = (UV) ( (n / logn) * series + 0.5L );
-
-    /* Check for overflow */
-    if (res >= MPU_MAX_SEMI_PRIME_IDX)  return MPU_MAX_SEMI_PRIME_IDX;
-
-    /* Ensure monotonic using simple clamping */
-    mc = mincount[L-3];
-    /* mc = (L == 3) ? 82 : semiprime_count_approx(CROSS[L-4]-1); */
-    if ((double)res < mc)  return mc;
-
+#if BITS_PER_WORD == 64
+    else {
+      /* Blend in the 19th term over [15*2^60, 2^64].  Subtract the
+       * excess of that series over the known count at 2^64. */
+      double t = (double)n / 1152921504606846976.0 - 15.0;
+      if (t > 0) {
+        w = t;
+        offset = 49094604.545503;
+      }
+    }
+#endif
+    for (i = 0; i < L; i++) {
+      series += (fac * loglogn + C[i]) / den;
+      den *= logn;
+      fac *= i+1;
+    }
+    if (w > 0) {
+      w = w*w*(3 - 2*w);
+      series += w * ((fac * loglogn + C[L]) / den);
+    }
+    /* Adding 0.5 can round an already integral double up by one. */
+    estimate = (n / logn) * series - w * offset;
+    res = (UV) estimate;
+    if (estimate - (double)res >= 0.5) res++;
+    if (res >= MPU_MAX_SEMI_PRIME_IDX) return MPU_MAX_SEMI_PRIME_IDX;
+    if (res < NSEMIPRIMELIST-1) return NSEMIPRIMELIST-1;
     return res;
 
   }
+}
+
+UV semiprime_count_approx(UV n) {
+#if BITS_PER_WORD == 64
+  /* Eventually double rounding can make adjacent estimates decrease.
+   * Interpolate between exact integer arguments far enough apart for
+   * their counts to be distinct.  At 2^48 the curvature over 2^24
+   * integers already contributes much less than one count. */
+  if (n >= (UVCONST(1) << 48)) {
+    const UV step = UVCONST(1) << 24;
+    UV lo = n & ~(step-1);
+    UV a, b;
+    if (n >= MPU_MAX_SEMI_PRIME) return MPU_MAX_SEMI_PRIME_IDX;
+    a = _semiprime_estimate(lo);
+    b = (UV_MAX-lo < step) ? MPU_MAX_SEMI_PRIME_IDX : _semiprime_estimate(lo+step);
+    return a + ((b-a)*(n-lo) + step/2) / step;
+  }
+#endif
+  return _semiprime_estimate(n);
 }
 
 UV nth_semiprime_approx(UV n) {

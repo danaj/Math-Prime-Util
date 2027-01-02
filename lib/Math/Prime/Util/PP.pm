@@ -4824,17 +4824,74 @@ sub twin_prime_count_approx {
   return int(1.32032363169373914785562422 * $li2 + 0.5);
 }
 
+my $_small_semis;
+_register_free_sub(sub { undef $_small_semis });
+sub _small_semis { $_small_semis ||= almost_primes(2,623) }
+
+# Crisan and Erban (2020).  Coefficients and crossovers as in semi_primes.c.
+my @_sp_c = qw(
+  0.26149721284764278375 -2.0710850628855780875 -7.6972777412176108802
+  -35.345660320564161516 -206.71503925406509339 -1511.1997871316530251
+  -13546.323682845914021 -146229.10675883565523 -1867579.6280076650637
+  -27733045.258413542557 -470983423.57703294361 -9011500983.75
+  -191744069149.4 -4487573459710.5 -114472069580579.8 -3158610502077135.6
+  -93682567786528911.9 -2970838770257639695.3 -100274471240063911725.1
+);
+my @_sp_cross = qw(
+  632 9385 136411 4610076 66358000 440590000 2557200000 53032001000
+  1151076796431 20416501389724 165815501587300 953038830319448
+  20019396133340433 192558867109258424 1757883874953032448
+);
+my @_sp_fact = (1);
+push @_sp_fact, $_ * $_sp_fact[-1] for 1 .. $#_sp_c;
+
+# The series has limited accuracy.  Use extra working digits to distinguish
+# adjacent native integers, without scaling the precision with bigint size.
+use constant _SP_DIGITS => 32;
+sub _semiprime_logs {
+  my($x) = @_;
+  my $ln = ref($x) ? _log_bigfloat($x, _SP_DIGITS) : log($x);
+  return ($ln, ref($x) ? _log_bigfloat($ln, _SP_DIGITS) : log($ln));
+}
+
+# Unrounded so the inverse can use the same smooth function.
+sub _semiprime_estimate {
+  my($x) = @_;
+  my($ln,$ll) = _semiprime_logs($x);
+  my($L, $w, $offset) = (3, 0, 0);
+  # Blend in term L over [b/2, 2b], with zero slope at both ends.
+  $L++ while $L < 18 && $x >= 2 * $_sp_cross[$L-3];
+  if ($L < 18) {
+    my $b = $_sp_cross[$L-3];
+    $w = (2*$x - $b) / ($x + $b) if $x > $b/2;
+  } elsif ($x > '17293822569102704640') {
+    # Blend in the 19th term from 15*2^60 to 2^64.  Subtract the excess
+    # of that series over the known count at 2^64 (1701748900850019777).
+    $w = $x >= '18446744073709551616' ? 1 : $x / '1152921504606846976' - 15;
+    $offset = 49094604.545503;
+  }
+  $w = $w*$w*(3 - 2*$w);
+  my $s = $w ? $w * ($ll * $_sp_fact[$L] + $_sp_c[$L]) : 0;
+  while ($L--) {
+    $s = $s / $ln + ($ll * $_sp_fact[$L] + $_sp_c[$L]);
+  }
+  return ($x / $ln) * $s - $w * $offset;
+}
+
 sub semiprime_count_approx {
   my($n) = @_;
   validate_integer_nonneg($n);
-  return Msemiprime_count($n) if $n < 256;
-  $n = "$n" + 0.00000001;
-  my $l1 = log($n);
-  my $l2 = log($l1);
-  #my $est = $n * $l2 / $l1;
-  #my $est = $n * ($l2 + 0.302) / $l1;
-  my $est = ($n/$l1) * (0.11147910114 + 0.00223801350*$l1 + 0.44233207922*$l2 + 1.65236647896*log($l2));
-  Mtoint($est + 0.5);
+  if ($n <= 623) {
+    my $s = _small_semis();
+    return 1 + _binary_search($n+1, 0, scalar @$s, sub { $s->[$_[0]] });
+  }
+
+  local $Math::BigFloat::accuracy = undef;
+  local $Math::BigFloat::precision = undef;
+  my $x = $n < 1e15 ? 0+"$n" : _upgrade_to_float("$n", _SP_DIGITS);
+  my $est = _semiprime_estimate($x);
+  return 190 if $est < 190;
+  return Mtoint(int($est + 0.5));
 }
 
 sub almost_prime_count_approx {
@@ -4973,12 +5030,33 @@ sub nth_semiprime {
 sub nth_semiprime_approx {
   my($n) = @_;
   validate_integer_nonneg($n);
-  return (undef,4,6,9,10,14,15,21,22)[$n] if $n <= 8;
-  $n = "$n" + 0.00000001;
-  my $l1 = log($n);
-  my $l2 = log($l1);
-  my $est = 0.966 * $n * $l1 / $l2;
-  Mtoint($est+0.5);
+  return undef if $n == 0;
+  return _small_semis()->[$n-1] if $n <= 190;
+
+  # The count rounds to the nearest integer.  Use the secant method to
+  # find where its unrounded value reaches n-1/2, then round x up.
+  local $Math::BigFloat::accuracy = undef;
+  local $Math::BigFloat::precision = undef;
+  my $y = ($n < 1e14 ? 0+"$n" : _upgrade_to_float("$n", _SP_DIGITS)) - 0.5;
+  my($ln,$ll) = _semiprime_logs($y);
+  my $prev = $y * $ln / $ll;
+  my $fprev = _semiprime_estimate($prev);
+  my $x = $prev * ($y / $fprev);
+  for (1 .. 8) {
+    my $f = _semiprime_estimate($x);
+    last if abs($f-$y) < 1e-8 || $f == $fprev;
+    my $next = $x + ($y - $f) * (($x - $prev) / ($f - $fprev));
+    last if $x == $next;
+    ($prev,$fprev,$x) = ($x,$f,$next);
+  }
+  return Mtoint($x->bceil) if ref($x) && $x >= 1e15;
+
+  # Near an integer the last bit of the NV count can decide which side
+  # of the root we're on.  Check the nearest integer with the count's
+  # arithmetic even if the interpolation used BigFloat.
+  my $k = int((ref($x) ? $x->numify : $x) + 0.5);
+  ++$k if _semiprime_estimate($k) + 0.5 < $n;
+  return Mtoint($k);
 }
 
 sub _almost_prime_count_asymptotic {

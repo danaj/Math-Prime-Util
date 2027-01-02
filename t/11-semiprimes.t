@@ -5,7 +5,8 @@ use warnings;
 use Test::More;
 use Math::Prime::Util qw/semi_primes
                          semiprime_count semiprime_count_approx
-                         nth_semiprime nth_semiprime_approx/;
+                         nth_semiprime nth_semiprime_approx
+                         addint subint divint powint cmpint/;
 
 my $extra = defined $ENV{EXTENDED_TESTING} && $ENV{EXTENDED_TESTING};
 my $usexs = Math::Prime::Util::prime_get_config->{'xs'};
@@ -64,6 +65,7 @@ my %big_counts = (
           "100000000000" =>        "13959990342",
        "100000000000000" =>     "11715902308080",
   "10000000000000000000" => "932300026230174178",
+  "18446744073709551616" => "1701748900850019777",
 );
 
 plan tests => 2
@@ -73,7 +75,7 @@ plan tests => 2
             + scalar(keys %range_counts)
             + scalar(keys %big_counts)
             + scalar(keys %big_semis)
-            + 7;
+            + 9;
 
 is_deeply( semi_primes($small_semis[-1]), \@small_semis, "semi_primes($small_semis[-1])" );
 
@@ -89,10 +91,12 @@ is_deeply(
   "semiprime_count returns zero for zero, low, and reversed bounds"
 );
 is_deeply(
-  [map { semiprime_count_approx($_) } 0 .. 255],
-  [map { semiprime_count($_) } 0 .. 255],
-  "semiprime_count_approx is exact below 256"
+  [map { semiprime_count_approx($_) } 0 .. 623],
+  [map { semiprime_count($_) } 0 .. 623],
+  "semiprime_count_approx is exact through 623"
 );
+is_deeply([map { nth_semiprime_approx($_) } 0 .. 190],
+          [undef, @{semi_primes(623)}], "nth_semiprime_approx for small indices");
 
 {
   my @tp = map { nth_semiprime($_) } 1 .. scalar(@small_semis);
@@ -124,14 +128,48 @@ while (my($n, $nth) = each (%small_semis)) {
 
 
 while (my($n, $spc) = each (%big_counts)) {
-  # XS routine is within 0.00001.  PP within 0.002.
-  cmp_closeto( semiprime_count_approx($n), $spc, 0.002 * abs($spc), "semiprime_count_approx($n) ~ $spc");
+  cmp_closeto( semiprime_count_approx($n), $spc, 0.5 * sqrt($n), "semiprime_count_approx($n) ~ $spc");
 }
 
 while (my($n, $nth) = each (%big_semis)) {
-  # XS routine is within 0.00001.  PP within 0.001.
-  cmp_closeto( nth_semiprime_approx($n), $nth, 0.001 * abs($nth), "nth_semiprime_approx($n) ~ $nth");
+  cmp_closeto( nth_semiprime_approx($n), $nth, 2 * sqrt($nth), "nth_semiprime_approx($n) ~ $nth");
 }
+
+subtest 'semiprime estimate transitions' => sub {
+  # Sample far enough apart to resolve both sides even with double NVs.
+  for my $b (qw(632 9385 136411 4610076 66358000 440590000 2557200000
+                53032001000 1151076796431 20416501389724 165815501587300
+                953038830319448 20019396133340433 192558867109258424
+                1757883874953032448 17293822569102704640 18446744073709551616)) {
+    my $d = 16 + int($b / 1e11);
+    my($lo,$hi) = (subint($b,$d), addint($b,$d));
+    my($l,$m,$h) = map { semiprime_count_approx($_) } ($lo,$b,$hi);
+    ok($l < $m && $m < $h && $h-$l <= $d, "count increases smoothly around $b");
+    my $x = nth_semiprime_approx($m);
+    ok($lo <= $x && $x <= $hi, "inverse stays in the interval around $b");
+
+    if ($usexs && $use64 && $b > 1e16) {
+      # Above the precision of a double, check consecutive inputs too.
+      my $prev = $l;
+      my $bad;
+      for my $i (1 .. 1024) {
+        my $v = semiprime_count_approx($lo+$i);
+        if ($v < $prev || $v > $prev+1) { $bad = $lo+$i; last; }
+        $prev = $v;
+      }
+      ok(!defined $bad, "no downward or skipped steps near $b")
+        or diag "step at $bad";
+    }
+  }
+  if ($extra) {
+    my $n = powint(10,400);
+    my $x = nth_semiprime_approx($n);
+    my $q = divint($x,$n);
+    ok($q > 100 && $q < 150, 'inverse beyond the double range');
+    my $delta = subint(semiprime_count_approx($x),$n);
+    ok(cmpint(abs($delta),powint(10,388)) <= 0, 'large bigint count and inverse agree');
+  }
+};
 
 SKIP: {
   skip "native semiprime boundaries require XS", 2 unless $usexs;
@@ -158,7 +196,7 @@ SKIP: {
     unless $usexs && $use64;
   is_deeply(
     semi_primes("20019396133340429", "20019396133340431"), [],
-    "semi_primes handles a decreasing range-count approximation"
+    "semi_primes across a former drop in the count approximation"
   );
 }
 

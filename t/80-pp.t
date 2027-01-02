@@ -642,10 +642,10 @@ subtest 'Semi primes', sub {
             "semi_primes(101500,101600)");
 
   is(semiprime_count(12000,123456),25459,"semiprime_count(12000, 123456)");
-  cmp_closeto( semiprime_count_approx("100294967494"), "14000000000", 4000000, "semiprime_count_approx(100294967494) in range" );
+  cmp_closeto( semiprime_count_approx("100294967494"), "14000000000", 100000, "semiprime_count_approx(100294967494) in range" );
 
   is(nth_semiprime(1400),5137,"nth_semiprime(1400) = 5137");
-  cmp_closeto( nth_semiprime_approx("14000000000"), "100294967494", 120000000, "nth_emiprime_approx(14000000000) in range" );
+  cmp_closeto( nth_semiprime_approx("14000000000"), "100294967494", 500000, "nth_semiprime_approx(14000000000) in range" );
 };
 
 ###############################################################################

@@ -46,6 +46,10 @@ Revision history for Perl module Math::Prime::Util
 
     [FUNCTIONALITY AND PERFORMANCE]
 
+    - Improve semiprime_count_approx and nth_semiprime_approx in pure
+      Perl, including for bigints.  Smooth the transitions between series
+      lengths in XS and PP so the count no longer drops at crossovers.
+
     - Use the small prime count table for XS bounds and approximations.
       Both bounds are now exact through 262144.
 
