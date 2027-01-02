@@ -169,6 +169,12 @@ subtest 'Riemann R and zeta at precision and range boundaries' => sub {
               1e-19, 'R compensates for cancellation in BigFloat');
   is($b->accuracy(), 20, 'R preserves the input accuracy');
   SKIP: {
+    skip 'GMP riemannr unavailable', 1 unless Math::Prime::Util::prime_get_config()->{gmp} >= 41;
+    my $tiny = Math::BigFloat->new('1e-64', 40);
+    cmp_closeto(RiemannR($tiny), Math::BigFloat->new('6.83294205949641647607298349042763918934e-6'),
+                1e-43, 'GMP R preserves significant digits after cancellation');
+  }
+  SKIP: {
     skip 'Math::BigRat unavailable', 1 unless eval { require Math::BigRat; 1 };
     my $r = Math::BigRat->new('1/16');
     $r->accuracy(20);

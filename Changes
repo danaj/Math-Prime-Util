@@ -41,6 +41,13 @@ Revision history for Perl module Math::Prime::Util
 
     [FUNCTIONALITY AND PERFORMANCE]
 
+    - Use the small prime count table for XS bounds and approximations.
+      Both bounds are now exact through 262144.
+
+    - Use Math::Prime::Util::GMP 0.55 for conditional prime count bounds
+      and avoid adding extra precision twice for RiemannR below 1/8.
+      Include both endpoints of the Dusart and Johnston ranges in PP.
+
     - A new tinysiqs128 for fast 128-bit factoring.  It is about 2x faster
       than the old tinyqs from Math::Prime::Util::GMP which briefly had an
       adaptation here called tinyqs128.  This lets many platforms have much

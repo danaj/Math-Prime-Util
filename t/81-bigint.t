@@ -378,10 +378,34 @@ subtest 'prime counts', sub {
     check_pcbounds(10**27, 16352460426841680446427399, '3e-11');
   }
 
+  # The unconditional Dusart interval includes 10^20.  Enabling RH
+  # should only change the bounds above that endpoint.
+  my $limit = 10**20;
+  prime_set_config(assume_rh => 0);
+  my @uncond = (prime_count_lower($limit), prime_count_upper($limit));
+  prime_set_config(assume_rh => 1);
+  is_deeply([map { "$_" } prime_count_lower($limit), prime_count_upper($limit)],
+            [map { "$_" } @uncond], 'same bounds with and without RH at 10^20');
+
+  # Exercise both inclusive PP cutoffs independently of GMP's own bounds.
+  {
+    local $Math::Prime::Util::_GMPfunc{"prime_count_lower"} = 0;
+    local $Math::Prime::Util::_GMPfunc{"prime_count_upper"} = 0;
+    prime_set_config(assume_rh => 0);
+    for my $case ([$limit, 500000000], [1101 * 10**23, 51000000000000]) {
+      my($n,$width) = @$case;
+      my $lo = prime_count_lower($n);
+      my $hi = prime_count_upper($n);
+      ok($lo <= $hi && $hi-$lo < $width, "tight PP bounds at $n");
+    }
+  }
+
   # Independently evaluated with Arb, including the low digits of the
   # correction terms.  Both bounds must honor assume_rh even with GMP.
   my $x = 10**90 + 12345;
   prime_set_config(assume_rh => 1);
+  is("".prime_count_lower($limit+1), '2220819585984088476', 'RH lower at 10^20 + 1');
+  is("".prime_count_upper($limit+1), '2220819619583238490', 'RH upper at 10^20 + 1');
   is("".prime_count_upper($x),
      "4849007682750760867226671896169185803306284114627157105680824224082012885900382487546866",
      "Dusart RH upper bound at 10^90 + 12345");

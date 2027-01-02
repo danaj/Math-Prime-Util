@@ -4458,10 +4458,28 @@ sub prime_count_approx {
   Mtoint($result+0.5);
 }
 
-# GMP's prime_count_* bounds are unconditional.  Select the RH formula
-# here, using GMP for the real functions when available.
+# Early 0.55 development builds predate both the optional RH argument
+# and the extra working precision in riemannr.  They have a unary prototype.
+sub _has_gmp_055_reals {
+  my $v = $Math::Prime::Util::_GMPfunc{$_[0]} || 0;
+  return $v > 55 || ($v == 55 &&
+         (prototype(\&Math::Prime::Util::GMP::prime_count_upper) || '') eq '$;$');
+}
+
+# Inclusive endpoints.  Use exact decimal strings for bigint comparisons.
+use constant _DUSART_PC_LIMIT   => '1'    . ('0' x 20);
+use constant _JOHNSTON_PC_LIMIT => '1101' . ('0' x 23);
+
 sub _prime_count_rh {
   my($x, $upper) = @_;
+  my $name = $upper ? 'prime_count_upper' : 'prime_count_lower';
+  if (_has_gmp_055_reals($name)) {
+    # A coderef also lets this file compile with the older unary prototypes.
+    my $bound = Math::Prime::Util::GMP->can($name);
+    return maybetobigint($bound->($x, 1));
+  }
+
+  # Older GMP releases can still supply the real functions.
   no warnings 'once';
   local $Math::BigFloat::accuracy = undef;
   local $Math::BigFloat::precision = undef;
@@ -4486,7 +4504,7 @@ sub prime_count_lower {
 
   return _tiny_prime_count($x) if $x < $_primes_small[-1];
 
-  return _prime_count_rh($x,0) if $x > 1e20 && getconfig()->{'assume_rh'};
+  return _prime_count_rh($x,0) if $x > _DUSART_PC_LIMIT && getconfig()->{'assume_rh'};
 
   return maybetobigint(Math::Prime::Util::GMP::prime_count_lower($x))
     if $Math::Prime::Util::_GMPfunc{"prime_count_lower"};
@@ -4528,12 +4546,12 @@ sub prime_count_lower {
     elsif ($x <    4500000) { $a = 2.31; }
     else                    { $a = 2.35; }
     $result = ($x/$fl1) * ($one + $one/$fl1 + $a/$fl2);
-  } elsif ($x <= 1e20) {
+  } elsif ($x <= _DUSART_PC_LIMIT) {
     # Büthe 2015:  $lix - ($sqx/$fl1) * (1.94 + 3.88/$fl1 + 27.57/$fl2); # 1e19
     # Dusart 2018: $lix - ($sqx/$fl1) * 2;                               # 1e20
     my($lix,$sqx) = (MLi($x),sqrt($x));
     $result = $lix - 2 * $sqx / $fl1;
-  } elsif ($x < 1.101e26) {
+  } elsif ($x <= _JOHNSTON_PC_LIMIT) {
     # Johnston 2021 Corollary 3.3
     my($lix,$sqx) = (MLi($x),sqrt($x));
     my $pi8 = ref($x) ? Math::BigFloat->bpi(_find_big_acc($x))*8 : PI_TIMES_8;
@@ -4560,7 +4578,7 @@ sub prime_count_upper {
   # Give an exact answer for what we have in our little table.
   return _tiny_prime_count($x) if $x < $_primes_small[-1];
 
-  return _prime_count_rh($x,1) if $x >= 1e20 && getconfig()->{'assume_rh'};
+  return _prime_count_rh($x,1) if $x > _DUSART_PC_LIMIT && getconfig()->{'assume_rh'};
 
   return maybetobigint(Math::Prime::Util::GMP::prime_count_upper($x))
     if $Math::Prime::Util::_GMPfunc{"prime_count_upper"};
@@ -4627,13 +4645,13 @@ sub prime_count_upper {
     elsif ($x < 2953652287) { $a = 2.362; }
     else                    { $a = 2.334; } # Dusart 2010, page 2
     $result = ($x/$fl1) * ($one + $one/$fl1 + $a/$fl2) + $one;
-  } elsif ($x < 1e20) {                     # Skewes number lower limit
+  } elsif ($x <= _DUSART_PC_LIMIT) {       # Dusart 2018, Lemma 2.2
     $result = MLi($x);
     if ($x < 10126e7) {
       $a = ($x < 110e7) ? 0.032 : ($x < 1001e7) ? 0.027 : 0.021;
       $result -= $a * $fl1*sqrt($x)/PI_TIMES_8;
     }
-  } elsif ($x < 1.101e26) {
+  } elsif ($x <= _JOHNSTON_PC_LIMIT) {
     my($lix,$sqx) = (MLi($x),sqrt($x));     # Schoenfeld / Johnston 2021
     my $pi8 = ref($x) ? Math::BigFloat->bpi(_find_big_acc($x))*8 : PI_TIMES_8;
     $result = $lix + $fl1 * $sqx / $pi8;
@@ -12393,8 +12411,11 @@ sub RiemannR {
     local $Math::BigFloat::accuracy = undef;
     local $Math::BigFloat::precision = undef;
     my $b = _upgrade_to_float("$x");
-    my $places = 1 - length($b->mantissa()) - $b->exponent()->numify();
-    my $work = $digits + $places + 6;
+    my $work = $digits;
+    unless (_has_gmp_055_reals('riemannr')) {
+      my $places = 1 - length($b->mantissa()) - $b->exponent()->numify();
+      $work += $places + 6;
+    }
     my $r;
     if ($use_gmp) {
       $r = _upgrade_to_float(Math::Prime::Util::GMP::riemannr($b, $work));

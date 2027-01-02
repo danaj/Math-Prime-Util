@@ -1483,6 +1483,8 @@ A common place these would be used is sizing an array to hold the first C<$n>
 primes.  It may be desirable to use a bit more memory than is necessary, to
 avoid calling C<prime_count>.
 
+With XS, both bounds give the exact count through C<262144> using the
+same lookup table as C<prime_count>.
 These routines use verified tight limits below a range at least C<2^35>.
 For larger inputs various methods are used including Dusart (2010),
 Büthe (2014,2015), and Axler (2014).
@@ -1491,6 +1493,7 @@ If the configuration option C<assume_rh> has been set (it is off by default),
 then for inputs above C<10^20> both bounds use Dusart's 2018 refinement
 of Schoenfeld's bound, conditional on RH.
 This setting also applies when L<Math::Prime::Util::GMP> is installed.
+With version 0.55 or later MPU can request the conditional bounds directly.
 
 
 =head2 prime_count_approx
@@ -1499,8 +1502,9 @@ This setting also applies when L<Math::Prime::Util::GMP> is installed.
         prime_count_approx( 10 ** 18 ),
         " primes below one quintillion.\n";
 
-Returns an approximation to the C<prime_count> function, without having to
-generate any primes.  For values under C<10^36> this uses the Riemann R
+Returns an approximation to the C<prime_count> function.  With XS this
+returns the exact count for inputs below C<3000000>.
+For larger values under C<10^36> this uses the Riemann R
 function, which is quite accurate: an error of less than C<0.0005%> is typical
 for input values over C<2^32>, and decreases as the input gets larger.
 

@@ -224,10 +224,9 @@ static UV count_segment_ranged(const unsigned char* sieve, UV nbytes, UV lowp, U
  */
 
 #include "prime_count_tables.h"
-
-#ifndef BENCH_SEGCOUNT
 #include "prime_count_small.h"
 
+#ifndef BENCH_SEGCOUNT
 static UV _prime_count_small(UV n)
 {
   static const unsigned char endmask[30] = {
@@ -372,7 +371,7 @@ UV prime_count(UV n)
 
 UV prime_count_approx(UV n)
 {
-  if (n < 3000000) return segment_prime_count(2, n);
+  if (n < 3000000) return prime_count(n);
   return (UV) (RiemannR((LNV) n, 1e-6) + 0.5);
 }
 
@@ -381,7 +380,7 @@ UV prime_count_lower(UV n)
 {
   LNV fn, fl1, fl2, lower, a;
 
-  if (n < 33000) return segment_prime_count(2, n);
+  if (n <= PRIME_COUNT_SMALL_LIMIT) return prime_count(n);
 
   fn  = (LNV) n;
   fl1 = loglnv(fn);
@@ -391,19 +390,15 @@ UV prime_count_lower(UV n)
    * show variations of this. */
 
   if (n <= 300070) { /* Quite accurate and avoids calling Li for speed. */
+    UV last = prime_count(PRIME_COUNT_SMALL_LIMIT);
     /* Based on Axler 2022, page 9, Corollary 5.1 */
-    a = (n <  69720) ? 905 :
-        (n <  70120) ? 961 :
-        (n <  88800) ? 918.2 :
-        (n < 176000) ? 887.7 :
-        (n < 299270) ? 839.46 :
-                       846.66;  /* Good to 300071 */
+    a = (n < 299270) ? 839.46 : 846.66;
     lower = fn / (fl1 - 1 - 1/fl1 - 2.975666/fl2 - 13.024334/(fl1*fl2) + a/(fl2*fl2));
+    /* The fit starts slightly below the last exact count. */
+    if (lower < last) return last;
   } else if (n < UVCONST(4000000000)) {
     /* Loose enough that FP differences in Li(n) should be ok. */
-    a = (n <     88783) ?   4.0
-      : (n <    300000) ?  -3.0
-      : (n <    303000) ?   5.0
+    a = (n <    303000) ?   5.0
       : (n <   1100000) ?  -7.0
       : (n <   4500000) ? -37.0
       : (n <  10200000) ? -70.0
@@ -423,7 +418,6 @@ typedef struct {
 } thresh_t;
 
 static const thresh_t _upper_thresh[] = {
-  {     59000, 2.48f },
   {    355991, 2.54f },
   {   3550000, 2.51f },
   {   3560000, 2.49f },
@@ -452,7 +446,7 @@ UV prime_count_upper(UV n)
   int i;
   LNV fn, fl1, fl2, upper, a;
 
-  if (n < 33000) return segment_prime_count(2, n);
+  if (n <= PRIME_COUNT_SMALL_LIMIT) return prime_count(n);
 
   fn  = (LNV) n;
   fl1 = loglnv(fn);

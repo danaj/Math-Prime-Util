@@ -128,15 +128,10 @@
 - There may be more we can get from Dusart's 2016 paper:
   https://piyanit.nl/wp-content/uploads/2020/10/art_10.1007_s11139-016-9839-4.pdf
 - clean up the prime count bounds for small inputs.
-- Dusart 2018 also:  ~/Downloads/2018_Estimatesofthekthprime_10.1007_s11139-017-9984-4.pdf
 
 - circular primes ... just use repdigits after 1M?  https://oeis.org/A068652
 
 - perhaps square-free flag for factor for early stop.  Use in moebius etc.
-
-- make a NVCONST, define log, sqrt, etc. for quadmath vs. long double
-
-- move most of our long double routines to NVCONST (see above).
 
 - Change from Kalai to Bach's algorithm for random factored integers
   https://maths-people.anu.edu.au/~brent/pd/multiplication-HK.pdf
@@ -149,8 +144,6 @@
    - divisors?
    - DLP/PH
 
-- semiprime_count PP just walk if small range.
-
 - add b125527.txt to oeis 125527.  (semiprime counts 2^n)
 
 - improve 64-bit limit estimates for twin prime and ramanujan prime.
@@ -161,8 +154,6 @@
 
 - Audit temporary memory growth in result-bearing non-multicall callbacks:
   xs_call_cv_noinput_1_sv, vecwindow, and vecpairwise.
-
-- testing:  lehman_factor, aks
 
 - factor, factor_exp should accept negative inputs
 
@@ -264,8 +255,6 @@
   poly_mod_mul.  (2) try using bigint multiply (Kronecker) like we do in GMP.
 
 - any way to make non-GMP random_strong_prime faster
-
-- Speed up XS RiemannR with quadmath.
 
 - binomialmod:
    - PP implementation for primes, squarefree, and general composites.
@@ -534,8 +523,6 @@ OEIS lucky numbers:
   zeta     RiemannZeta
   plus Pi(n) and Schoenfeld distance
 
-- keyval.h sizes should be size_t, not long/UV.
-
 - XS.xs call/return helpers need work to handle stack correctly.  The caller
   shouldn't have to worry about how many input args there were.  There's also
   cruft from the system evolving over years.
@@ -549,8 +536,6 @@ OEIS lucky numbers:
 
 - In PP, we register callbacks to free cached data.  We need something like
   that for the C code.
-
-- nth_lucky bounds:  https://arxiv.org/pdf/2604.07142
 
 - Better psi(x) and Riemann(psi(x))
   https://github.com/kimwalisch/primecount/pull/112/changes#top
@@ -600,9 +585,6 @@ OEIS lucky numbers:
   RiemannZeta cannot be directly done
   Naming conversions will be an issue
 
-- tstbit(n,k) (bitget, bit_test).
-- scan1(n,start) / scan0(n,start)
-
 - forpart new option order => 'revlex' to match newer Pari
 - partitions_list function to return all partitions
 
@@ -627,8 +609,6 @@ OEIS lucky numbers:
 
 - GMP is_perrin_pseudoprime should validate that the restriction is 0..3
   before converting it to the internal int argument.
-
-- We should call GMP is_frobenius_khashin_pseudoprime(n) only for 0.54+.
 
 - Move XS configuration globals (verbose, callgmp, nobigint, etc) into
   per-interpreter context and add ithread isolation tests. Decide whether
@@ -662,3 +642,5 @@ OEIS lucky numbers:
 - Consider pushing montmath x86 inside mont64.h, everyone uses that.
 
 - quicksort, check arXiv:2112.11127 for possible base case
+
+- add https://oeis.org/A007850

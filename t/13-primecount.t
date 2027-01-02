@@ -139,6 +139,7 @@ my %rpcs = (
 
 plan tests => 0 + 1
                 + 1 # small count table and crossover
+                + 4*$isxs # exact XS bounds through the end of the table
                 + 3*scalar(keys %pivals32)
                 + scalar(keys %pivals_small)
                 + $use64 * 3 * scalar(keys %pivals64)
@@ -156,6 +157,15 @@ is_deeply(
   [0,0,1,2,2,3,3,4, 10,10,11, 30,30,30, 52,52,53,
    23000,23000,23000,23000,23000,23001,23001],
   "prime_count at wheel boundaries and the small-table crossover");
+
+if ($isxs) {
+  my @n = (32999, 33000, 69720, 100000, 262139, 262143, 262144);
+  my @pi = map { prime_count($_) } @n;
+  is_deeply([map { prime_count_lower($_) } @n], \@pi, 'exact XS lower bounds in the small table');
+  is_deeply([map { prime_count_upper($_) } @n], \@pi, 'exact XS upper bounds in the small table');
+  is_deeply([map { prime_count_approx($_) } @n], \@pi, 'exact XS approximations in the small table');
+  cmp_ok(prime_count_lower(262145), '>=', $pi[-1], 'lower bound retains the last exact count');
+}
 
 while (my($n, $pin) = each (%pivals32)) {
   cmp_ok( prime_count_upper($n), '>=', $pin, "Pi($n) <= upper estimate" );
