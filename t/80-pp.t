@@ -539,9 +539,8 @@ subtest 'almost primes', sub {
   is_deeply([map { prime_bigomega($_) } (2,299021,382353,437943,787216,1004848,765264,333882,508640,175872)],[1..10],"prime_bigomega(n)");
 
   cmp_closeto( almost_prime_count_approx(3,10000),2569, 40, "almost_prime_count_approx(3,10000) in range" );
-  # These approximations could be better
-  cmp_closeto( almost_prime_count_approx(5,10000), 963, 100, "almost_prime_count_approx(5,10000) in range" );
-  cmp_closeto( almost_prime_count_approx(7,"1000000000000"), "62981797962", "10000000000", "almost_prime_count_approx(7,1000000000000) in range" );
+  cmp_closeto( almost_prime_count_approx(5,10000), 963, 20, "almost_prime_count_approx(5,10000) in range" );
+  cmp_closeto( almost_prime_count_approx(7,"1000000000000"), "62981797962", 63_000_000, "almost_prime_count_approx(7,1000000000000) in range" );
 
   {
     my($k,$n,$c) = (3,389954,98699);

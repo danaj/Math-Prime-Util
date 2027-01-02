@@ -231,80 +231,214 @@ UV almost_prime_count_range(uint32_t k, UV lo, UV hi) {
          - (((lo >> k) == 0) ? 0 : almost_prime_count(k,lo-1));
 }
 
-UV almost_prime_count_approx(uint32_t k, UV n) {
-  UV lo, hi;
+/* Estimate A_k(x) as y times a slowly varying density, y = x / 2^k.
+ * In this scale adding a factor 2 leaves y unchanged.  In particular,
+ * the density stabilizes for large k instead of becoming very small.
+ * Keep the coefficients and evaluation in sync with PP::_kap_density.
+ */
+#define KAP_LN2 0.69314718055994530942
 
-  if (k == 0) return (n >= 1);
-  if (k >= BITS_PER_WORD || (n >> k) == 0) return 0;
-  reduce_prime_count_factor(&k, &n); /* Reduce to lower k,n if possible */
+/* Counts at x = 2^(k+s), for even s from 4 through 20.  For k > 20
+ * use the limiting row (k=35 suffices since (3/2)^35 > 2^20). */
+static const uint32_t _kap_small[][9] = {
+  {34, 152, 669, 2866, 12139, 50444, 207945, 850518, 3460304},
+  {36, 168, 770, 3410, 14859, 63528, 268776, 1126507, 4690308},
+  {37, 177, 831, 3757, 16677, 72515, 311933, 1328443, 5616022},
+  {37, 182, 867, 3973, 17820, 78369, 340656, 1465590, 6257345},
+  {37, 185, 887, 4102, 18532, 82065, 359110, 1555251, 6682345},
+  {37, 186, 900, 4179, 18968, 84366, 370798, 1612613, 6957484},
+  {37, 187, 907, 4225, 19230, 85785, 378110, 1648966, 7133274},
+  {37, 187, 911, 4250, 19388, 86656, 382658, 1671825, 7244860},
+  {37, 187, 913, 4266, 19482, 87183, 385482, 1686157, 7315315},
+  {37, 187, 914, 4274, 19537, 87510, 387222, 1695113, 7359696},
+  {37, 187, 914, 4278, 19570, 87706, 388298, 1700690, 7387568},
+  {37, 187, 914, 4281, 19588, 87826, 388954, 1704157, 7405012},
+  {37, 187, 914, 4282, 19599, 87898, 389357, 1706292, 7415930},
+  {37, 187, 914, 4283, 19605, 87939, 389602, 1707607, 7422722},
+  {37, 187, 914, 4283, 19608, 87964, 389748, 1708412, 7426936},
+  {37, 187, 914, 4283, 19610, 87978, 389835, 1708902, 7429546},
+  {37, 187, 914, 4283, 19611, 87986, 389885, 1709202, 7431153},
+  {37, 187, 914, 4283, 19611, 87993, 389954, 1709640, 7433670}
+};
+static const double _kap3[] = {
+  30, 125, 513, 2082, 8401, 33427, 132405, 522296, 2055256, 8078110, 31720903,
+  124501149, 488559079, 1917099175, 7523351326., 29529842241., 115936539885.,
+  455309498894., 1788677898150., 7029159258129.
+};
 
-  if (k == 1) return prime_count_approx(n);
-  if (k == 2) return semiprime_count_approx(n);
-  if (n <  3*(UVCONST(1) << (k-1))) return 1;
-  if (n <  9*(UVCONST(1) << (k-2))) return 2;
-  if (n < 10*(UVCONST(1) << (k-2))) return 3;
-
-  if (k == 3 && n < 102) {
-    unsigned char const sm3[19] = {27,28,30,42,44,45,50,52,63,66,68,70,75,76,78,92,98,99,102};
-    for (lo=0; lo < 19; lo++)
-      if (n < sm3[lo])
-        break;
-    return 4+lo;
+/* Interpolate density rather than count, using centered differences for
+ * the two derivatives.  The table extends one point beyond each end. */
+static double _kap_interp(uint32_t k, double s)
+{
+  int i = s < 6 ? 3 : (int)(s/2), b = 2*i;
+  double u = (s-b)/2, p[4];
+  int j;
+  for (j = 0; j < 4; j++) {
+    double count = k == 3 ? _kap3[i-3+j] : _kap_small[(k > 20 ? 21 : k)-4][i-3+j];
+    p[j] = ldexp(count, -(b-2+2*j));
   }
-
-  _almost_prime_count_bounds(&lo, &hi, k, n);
-
-  if (k == 3) {  /* Much better fit for k=3. */
-    double x = n, logx = log(x), loglogx = log(logx);
-    double a = 1.0, s = 2.0;
-    UV est;
-    if      (x <=      638) { s = 1.554688; a = 0.865814; }
-    else if (x <=     1544) { s = 1.050000; a = 0.822256; }
-    else if (x <=     1927) { s = 0.625000; a = 0.791747; }
-    else if (x <=   486586) { s = 2.865611; a = 1.004090; }
-    else if (x <=  1913680) { s = 2.790963; a = 0.999618; }
-    else if (x <= 22347532) { s = 2.719238; a = 0.995635; }
-    else if (x <= 2.95e8)   { s = 2.584473; a = 0.988802; }
-    else if (x <= 4.20e9)   { s = 2.457108; a = 0.983098; }
-    else if (x <= 7.07e10)  { s = 2.352818; a = 0.978931; }
-    else if (x <= 1.36e12)  { s = 2.269745; a = 0.975953; }
-    else if (x <= 4.1e13)   { s = 2.203002; a = 0.973796; }
-    else if (x <= 9.2e14)   { s = 2.148463; a = 0.972213; }
-    else                    { s = 2.119279; a = 0.971438; }
-    est = 0.5 * a * x * ((loglogx+0.26153)*(loglogx+0.26153)) / (logx+s)+0.5;
-    if      (est < lo) est = lo;
-    else if (est > hi) est = hi;
-    return est;
-  }
-
-#if 0     /* Equation 6 from https://arxiv.org/pdf/2103.09866v3.pdf */
-  {
-    const double nu[21] = {
-      1.0, 2.61497e-1, -5.62153e-1, 3.05978e-1, 2.62973e-2, -6.44501e-2,
-      3.64064e-2, -4.70865e-3, -4.33984e-4, 1.50850e-3, -1.83548e-4,
-      1.49365e-4, 4.99174e-5, 1.82657e-5, 1.30241e-5, 5.52779e-6,
-      2.90194e-6, 1.45075e-6, 7.19861e-7, 3.61606e-7, 1.80517e-7 };
-    double sum = 0, x = n, logx = log(x), loglogx = log(logx);
-    uint32_t i, j;
-    for (j = 0; j < k; j++) {
-      uint32_t idx = k-1-j;
-      double v = (idx <= 20) ? nu[idx] : 0.1893475 * pow(2.0, -(double)k);
-      for (i = 1; i <= j; i++)
-        v = v * loglogx / i;
-      sum += v;
-    }
-    sum = (x / logx) * sum;
-    return (UV) (sum+0.5);
-  }
-#endif
-
-  /* We should look at (1) better bounds, (2) better weighting here */
-  /* return lo + (hi-lo)/2; */
-  /* Consider two variables to control our weight: k and n */
-  if (k > 11) return lo + (hi-lo) * 0.20;
-  return lo + (hi-lo) * 0.76;
+  return p[1] + 0.5*u*(p[2]-p[0] + u*(2*p[0]-5*p[1]+4*p[2]-p[3]
+                    + u*(3*(p[1]-p[2])+p[3]-p[0])));
 }
 
+/* Four terms of the Selberg-Delange expansion in 1/t, t = log(y)+2.
+ * A row contains [z^h w^j] H(w,z)/Gamma(u-j) for j=0..3, where
+ * u=z*2^(1+w) and H(w,z)=w^u prod_p (1-u/p^(1+w))^-1 / (1+w).
+ * The last row uses h=64 to approximate the limit as h grows.
+ *
+ * To generate the table, write log(H/Gamma(u)) as log(u/(1+w))
+ * plus a power series in u.  The coefficient of u^m is
+ *   (P(m*(1+w)) - (-1)^m*zeta(m))/m                    for m >= 2
+ *   P(1+w) + log(w) + Euler                            for m = 1
+ * where P(s) = sum_r mu(r)/r * log(zeta(r*s)).  Combine log(w) with
+ * log(zeta(1+w)) before expanding at w=0.  Exponentiate, then multiply
+ * by (u-1)...(u-j) to get the j-th column.
+ *
+ * Extract [z^k w^j] after multiplying by exp(-2w)*t^(u-1-j).
+ * Expanding t^u leaves (2 log t)^l / l! for l=k-h, summed by Horner,
+ * and exp((l log 2 - 2)w) for the lower powers of w. */
+static const double _kap_coef[][4] = {
+  {2, 0.613705638880109, 2.18831730559662, 5.89890261281201},
+  {1.04598885139057, -4.18921125353977, -11.7955435171026, -52.4742034484013},
+  {-4.4972234179203, 18.9303120890291, 6.49644932209856, 210.260930853247},
+  {4.89564738587174, -10.4743847675977, 16.7376567196489, -399.036449754478},
+  {0.841512423509669, -29.5711647710824, 46.4472211173472, -4.15689561635296},
+  {-4.12480702723553, 60.5013580489326, -147.091882602532, 1257.98834355287},
+  {4.66001821142519, -42.4813464831997, 101.149004472087, -1993.21840252002},
+  {-1.20541465554094, -1.83955376403245, 107.345427225131, 908.899155903812},
+  {-0.222199975637322, 32.2696693179376, -261.212733345837, 1087.09374029712},
+  {1.54469940665532, -30.8079574430977, 223.556410715803, -2007.5562582331},
+  {-0.375906318815524, 14.6681938710389, -65.4832157059868, 1298.58086912613},
+  {0.61179732121056, 0.0519539761147117, -57.7017635265342, -39.2248654752198},
+  {0.408923674242659, -4.52590474057026, 88.1977692238107, -648.62033356151},
+  {0.299265380497732, 4.25140134208072, -55.3310195737857, 600.37911908742},
+  {0.426774098961264, -1.41848215668334, 17.8447635404324, -252.574025853728},
+  {0.362269094022892, 0.588912774798396, 3.70742814238021, -4.15629653358202},
+  {0.380363188707192, 0.465283443900224, -6.50833229254996, 84.5267894750602},
+  {0.38030668151749, 0.121985818820902, 5.06855845716369, -61.8497304192774},
+  {0.377414229771628, 0.375901792829781, -1.02704887554556, 25.0548173539718},
+  {0.379171317138023, 0.272297228512853, 0.797267145116785, -2.20458906004584},
+  {0.378570568865543, 0.295277056426227, 0.744644260287504, -2.53234884412913},
+  {0.378688363527046, 0.296813300651701, 0.456879326276691, 3.26639912912094},
+  {0.378702113764704, 0.292609854499292, 0.645780053234672, -0.470077610860869},
+  {0.378685123145225, 0.294701580272188, 0.574833086922514, 0.899207278066461},
+  {0.378694722704572, 0.294008193785686, 0.590280725592166, 0.652980400877177},
+  {0.378693124015285, 0.294104616538388, 0.590759468932785, 0.598649444481496},
+  {0.378694003230028, 0.2941028142433, 0.588718061936388, 0.663556858095586},
+  {0.378694379955094, 0.294077261000993, 0.589803769184282, 0.634398876458381},
+  {0.378694561509523, 0.294078465426209, 0.589493828283466, 0.642629713106656},
+  {0.378694731886051, 0.294072374857016, 0.589569930334608, 0.64160381672579},
+  {0.378694828624009, 0.294069853302872, 0.58958084384829, 0.641333063554302},
+  {0.378694896899254, 0.294067920701568, 0.589582847390652, 0.641610297720452},
+  {0.37869503203406, 0.294063682872673, 0.589603994651216, 0.64159184927705}
+};
+
+static double _kap_series(uint32_t k, double s)
+{
+  double t = s*KAP_LN2 + 2, l = 2*log(t);
+  double a = 0, b = 0, c = 0, a1 = 0, a2 = 0, b2 = 0, sum = 0;
+  uint32_t h;
+  for (h = 1; h <= k; h++) {
+    const double *q = _kap_coef[h > 32 ? 32 : h-1];
+    double v = (k-h)*KAP_LN2 - 2;
+    /* The off-diagonal coefficients follow from Gamma(z+1)=z Gamma(z). */
+    double na1 = 2*a - q[0];
+    double na2 = 2*(a1-na1);
+    double na3 = 2*a2 - 3*na2;
+    double nb2 = 2*(b-q[1] + KAP_LN2*a1);
+    double nb3 = 2*(b2 + KAP_LN2*a2) - 3*nb2;
+    double nc3 = 2*(c + KAP_LN2*(b2 + 0.5*KAP_LN2*a2)) - 3*q[2];
+    double f = q[0] + (q[1]+v*na1 + (q[2]+v*(nb2+v*na2/2)
+                    + (q[3]+v*(nc3+v*(nb3+v*na3/3)/2))/t)/t)/t;
+    sum = sum * (l/(k-h+1)) + f;
+    a = q[0]; b = q[1]; c = q[2];
+    a1 = na1; a2 = na2; b2 = nb2;
+  }
+  return sum/t;
+}
+
+static double _kap_base(uint32_t k, double s)
+{
+  double end = k == 3 ? 40 : 18;
+  double a, u;
+  if (s >= end) return _kap_series(k,s);
+  a = _kap_interp(k,s);
+  if (s <= end-4) return a;
+  u = (s-(end-4))/4;
+  return a + u*u*(3-2*u)*(_kap_series(k,s)-a);
+}
+
+/* At y=(3/2)^j the count for every k>=j is exactly A_j(3^j).
+ * Use the powers of 3 in the 64-bit range above the small exact counts. */
+static double _kap_density(uint32_t k, double s)
+{
+  const double step = 0.58496250072115618145;  /* log2(3/2) */
+  double d = _kap_base(k,s);
+  uint32_t j = (uint32_t)(s/step + 0.5);
+  if (j >= 11 && j <= k && j <= 40) {
+    double u = 2*(s/step-j);
+    double diff = _first_3[j]/pow(1.5,j) - _kap_base(k,j*step);
+    d += (1-u*u)*(1-u*u)*diff;
+  }
+  return d;
+}
+
+/* Match the known counts at the boundaries of the empirical bounds,
+ * tapering the correction to zero on both sides of each power of two. */
+static const uint32_t _kap_max20[] = {
+  0, 0, 0, 262865, 207945, 130713, 72515, 37423, 18532, 8917, 4225, 1989, 913, 421
+};
+static const uint32_t _kap_max32[32] = {
+  1, 203280221, 658662065, 967785236, 916899721, 665533848, 410630859,
+  229679168, 121092503, 61600699, 30653019, 15043269, 7315315, 3535071,
+  1700690, 814699, 389357, 185245, 87964, 41599, 19611, 9184, 4283, 2001, 914,
+  421, 187, 84, 37, 15, 7, 2
+};
+static UV _kap_estimate(uint32_t k, UV n)
+{
+  double y = ldexp((double)n,-(int)k);
+  double s = log(y)/KAP_LN2;
+  double d = _kap_density(k,s);
+  int bits = s+k < 26 ? 20 : s+k < 48 ? 32 : 64;
+  double u = 2*(s+k-bits);
+  if (fabs(u) < 1 && k+6 < (uint32_t)bits) {
+    UV count = bits == 20 ? _kap_max20[k] :
+               bits == 32 ? _kap_max32[k] : max_almost_prime_count(k);
+    double diff = ldexp((double)count,(int)k-bits) - _kap_density(k,bits-k);
+    d += (1-u*u)*(1-u*u)*diff;
+  }
+  d *= y;
+  n = (UV)d;
+  return n + (d-n >= 0.5);
+}
+
+UV almost_prime_count_approx(uint32_t k, UV n) {
+  UV max, count;
+  if (k == 0) return (n >= 1);
+  if (k >= BITS_PER_WORD || (n >> k) == 0) return 0;
+  if (k == 1) return prime_count_approx(n);
+  if (k == 2) return semiprime_count_approx(n);
+
+  max = max_almost_prime_count(k);
+  if (n >= max_nth_almost_prime(k)) return max;
+  if ((n >> k) < 64 || (k == 3 && n <= 8192))
+    return almost_prime_count(k,n);
+
+#if BITS_PER_WORD == 64
+  /* Interpolate nearby counts in integers where double rounding can
+   * otherwise make consecutive estimates decrease. */
+  if (n >= (UVCONST(1) << 48)) {
+    const UV step = UVCONST(1) << 24;
+    UV lo = n & ~(step-1);
+    UV a = _kap_estimate(k,lo);
+    UV b = UV_MAX-lo < step ? max : _kap_estimate(k,lo+step);
+    count = a + ((b-a)*(n-lo) + step/2)/step;
+  } else
+#endif
+    count = _kap_estimate(k,n);
+  /* Only reach max at the known last k-almost-prime. */
+  return count < max ? count : max-1;
+}
 
 /******************************************************************************/
 /*                                  NTH KAP                                   */
@@ -389,11 +523,14 @@ UV nth_almost_prime_approx(uint32_t k, UV n) {
   maxc = max_almost_prime_count(k);
   if (n >= maxc) return n == maxc  ?  max_nth_almost_prime(k)  :  0;
 
-  /* We could reduce but really no reason to do it */
-
   if (n < 8) return _fast_small_nth_almost_prime(k,n);
-  lo = nth_almost_prime_lower(k,n);
+  /* For y<64, at most 10 factors can be odd since (3/2)^11 > 64. */
+  if (k > 10 && n <= _kap_small[10-4][1])
+    return nth_almost_prime_approx(10,n) << (k-10);
 
+  /* Avoid depending on the empirical bounds for the initial bracket. */
+  lo = UVCONST(1) << k;
+  if (lo < n) lo = n;
   return inverse_interpolate_k(lo, 0, n, k, &apca, 0);
 }
 
@@ -684,7 +821,7 @@ UV max_nth_almost_prime(uint32_t k) {
 
 UV max_almost_prime_count(uint32_t k) {
 #if BITS_PER_WORD == 32
-  static const UV max[32] = {1,203280221,658662065,967785236,916899721,665533848,410630859,229679168,121092503,61600699,30653019,15043269,7315315,3535071,1700690,814699,389357,185245,87964,41599,19611,9184,4283,2001,914,421,187,84,37,15,7,2};
+  return k < 32 ? _kap_max32[k] : 0;
 #else
   static const UV max[64] = {1,
     UVCONST( 425656284035217743), /* max prime count */
@@ -696,10 +833,8 @@ UV max_almost_prime_count(uint32_t k) {
     /* 23-32 */ UVCONST(28388662714236),UVCONST(13895161400556),UVCONST(6797526392535),UVCONST(3323560145881),UVCONST(1624109166018),UVCONST(793189260998),UVCONST(387148515886),UVCONST(188844769357),UVCONST(92054377509),UVCONST(44841620426),
     /* 33-63 */ UVCONST(21827124353),UVCONST(10616326552),UVCONST(5159281045),UVCONST(2505087309),1215204383,588891145,285076316,137840686,66567488,32103728,15460810,7433670,3567978,1709640,817053,389954,185387,87993,41604,19611,9184,4283,2001,914,421,187,84,37,15,7,2
   };
+  return k < BITS_PER_WORD ? max[k] : 0;
 #endif
-  if (k >= BITS_PER_WORD) return 0;
-  /* if (max[k] == 0) return UV_MAX;  All filled in so no need */
-  return max[k];
 }
 
 

@@ -212,11 +212,11 @@
                               n=5   256hr  n=4   288hr  n=3  209hr  n=2   10hr
 
   - optimize PP is_almost_prime
-  - better PP almost_prime_count bounds for k > 3
+  - tighter PP almost_prime_count bounds for k > 3
   - optimize PP nth_almost_prime and bounds (this is super slow)
   - Consider getting rid of the unused construction code.
   - almost_prime_count(k,beg,end)
-  - almost_prime_count_approx revisit weighting.
+  - better starting estimate (e.g. nth_almost_prime_approx, or Lagrange estimator)
 
 - almost_prime_count lower/upper
   mmpu '$n=subint(powint(2,64),1); ($k,$c)=(26,3323560145881); for (0..100000000) { $c-- if is_almost_prime($k,$n); $n--; die "$n $c" if almost_prime_count_lower($k,$n) > $c; }'
@@ -226,8 +226,6 @@
 - Add OEIS sequence, a(n) = the k-th k-powerful number
   mpu 'for my $k (1..40) { say "$k ",nth_powerful($k,$k); }'
 
-- For almost primes in PP, maybe use Lagrange estimator to start, given
-  that we have no bounds.
 
 - omega primes, work on figuring out formula for omega_prime_count
   better construction and counting
@@ -318,8 +316,6 @@
 
 - consider forfactors { } n.  Iterate through factors using iterator.
   Allows convenient early exit.
-
-- new semiprime approximations should be used in PP.
 
 - semiprime bounds (for count or nth, inverse for the other)
 
@@ -420,10 +416,6 @@ OEIS lucky numbers:
         2^37 - 2^38 k=2-63 (est 4 days)
         2^38 - 2^39 k=2-63 (est 8 days)
         2^39 - 2^40 k=2-63 (est 16 days)
-
-== almost_prime_count_approx revisit weighting (e.g. 6,1<<56)
-   Perhaps use one or two linear interpolations for weight.
-   Different behavior for high k
 
 - omega primes, work on figuring out formula for omega_prime_count
 = omega primes construction, single call routine and construct primes

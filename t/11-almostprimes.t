@@ -8,6 +8,7 @@ use Math::Prime::Util qw/almost_primes
                          almost_prime_count_lower almost_prime_count_upper
                          nth_almost_prime nth_almost_prime_approx
                          nth_almost_prime_lower nth_almost_prime_upper
+                         addint subint mulint divint powint cmpint
                         /;
 
 my $extra = defined $ENV{EXTENDED_TESTING} && $ENV{EXTENDED_TESTING};
@@ -112,6 +113,24 @@ subtest 'limits', sub {
             \@small_semiprime_counts, "small 2-almost-prime lower bounds are exact");
   is_deeply([map { almost_prime_count_upper(2,$_) } 0 .. 255],
             \@small_semiprime_counts, "small 2-almost-prime upper bounds are exact");
+
+  # Counts from xt/almost-primes-big.pl, beyond the native tables.
+  for my $ref ([41,65,137840687], [43,75,44841770229]) {
+    my($k,$e,$c) = @$ref;
+    my $n = powint(2,$e);
+    ok(almost_prime_count_lower($k,$n) <= $c &&
+       almost_prime_count_upper($k,$n) >= $c, "bounds for k=$k at 2^$e");
+  }
+  if ($extra) {
+    # Each integer from 1 through n occurs in exactly one class.
+    my $n = powint(2,200);
+    my($lo,$hi) = (0,0);
+    for my $k (0..200) {
+      $lo = addint($lo,almost_prime_count_lower($k,$n));
+      $hi = addint($hi,almost_prime_count_upper($k,$n));
+    }
+    ok($lo <= $n && $n <= $hi, "bounds enclose the sum of all counts at 2^200");
+  }
 };
 
 ###### Test approx
@@ -137,6 +156,33 @@ subtest 'approx', sub {
     my($k, $n, $count) = @$aap;
     is( approx_in_range($k,$n,$count), $count, "small approx $k-almost prime");
   }
+
+  # Exact (k, index, value) triples away from the interpolation points.
+  for my $ref ([3,2909679,11927559], [4,651205430,3053453315],
+               [6,483288772,"5033164815"], [8,1857146269,"59592671248"],
+               [12,2107155802,"953482739200"], [26,104418,"1288473411584"]) {
+    my($k,$c,$x) = @$ref;
+    cmp_closeto(almost_prime_count_approx($k,$x), $c, $c/200, "count within 0.5% for k=$k at $x");
+    cmp_closeto(nth_almost_prime_approx($k,$c), $x, $x/200, "inverse within 0.5% for k=$k at $c");
+  }
+
+  # A change of formula or word size should not introduce a step.
+  for my $e (20,32,40,48,64) {
+    my $n = powint(2,$e);
+    for my $k (4,6,11) {
+      my($a,$b,$c) = map { almost_prime_count_approx($k,addint($n,$_)) } -1,0,1;
+      ok($a <= $b && $b <= $c && subint($c,$a) <= 2, "smooth count for k=$k at 2^$e");
+      my($u,$v,$w) = map { nth_almost_prime_approx($k,addint($b,$_)) } -1,0,1;
+      ok($u < $v && $v < $w, "increasing inverse for k=$k near 2^$e");
+    }
+  }
+
+  my $x = powint(10,400);
+  my $a = almost_prime_count_approx(6,$x);
+  my $b = nth_almost_prime_approx(6,$a);
+  ok(cmpint($a,divint($x,100)) > 0 && cmpint($a,$x) < 0, "count beyond floating-point range");
+  ok(cmpint($b,divint(mulint($x,9999),10000)) >= 0 &&
+     cmpint($b,divint(mulint($x,10001),10000)) <= 0, "bigint inverse round trip");
 };
 
 

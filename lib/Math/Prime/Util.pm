@@ -1711,21 +1711,30 @@ with LMO prime counts to get quite reasonable speeds.
 
 A fast approximation of the C<k>-almost-prime count of C<n>.
 
-The current implementation for C<n> greater than 64-bit is not well tested.
+For C<k = 1> and C<k = 2> this uses L</prime_count_approx> and
+L</semiprime_count_approx>, respectively.  For larger C<k> the estimate
+uses the ratio of C<n> to the smallest possible product, C<2^k>.  It
+interpolates between known counts for small ratios and blends into a
+four-term asymptotic expansion for large ratios.
 
 =head2 almost_prime_count_lower
 
 Quickly returns a lower bound for the C<k>-almost-prime count of C<n>.
 The actual count will be greater than or equal to this result.
 
-The current implementation for C<n> greater than 64-bit is not well tested.
+For C<k> of 5 or more, inputs that cannot be reduced to the 64-bit
+range can give much looser bounds.  The lower bound uses counts for
+smaller values of C<k> by appending factors of 2 to their products.
 
 =head2 almost_prime_count_upper
 
 Quickly returns an upper bound for the C<k>-almost-prime count of C<n>.
 The actual count will be less than or equal to this result.
 
-The current implementation for C<n> greater than 64-bit is not well tested.
+For C<k> of 5 or more, inputs that cannot be reduced to the 64-bit
+range can give much looser bounds.  The upper bound uses the fact
+that two distinct products with the same number of prime factors
+cannot have the same odd part.
 
 
 =head2 omega_primes
@@ -2000,6 +2009,8 @@ other than C<n == 1>.
 =head2 nth_almost_prime_approx
 
 A fast approximation of the C<n>-th C<k>-almost prime.
+For C<k> of 3 or more this inverts L</almost_prime_count_approx>.
+The result need not itself be a C<k>-almost prime.
 
 =head2 nth_almost_prime_lower
 

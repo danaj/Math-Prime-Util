@@ -4894,6 +4894,189 @@ sub semiprime_count_approx {
   return Mtoint(int($est + 0.5));
 }
 
+# See almost_primes.c for the derivation.  Interpolate A_k(x)/y on
+# s = log2(y), y = x/2^k, and use the expansion for large s.
+my @A078843 = (
+  1, 2, 3, 5, 8, 14, 23, 39, 64, 103, 169, 269, 427, 676, 1065, 1669, 2628,
+  4104, 6414, 10023, 15608, 24281, 37733, 58503, 90616, 140187, 216625, 334527,
+  516126, 795632, 1225641, 1886570, 2901796, 4460359, 6851532, 10518476,
+  16138642, 24748319, 37932129, 58110457, 88981343, 136192537, 208364721,
+  318653143, 487128905, 744398307, 1137129971, 1736461477, 2650785552,
+  4045250962, 6171386419, 9412197641, 14350773978, 21874583987, 33334053149,
+  50783701654, 77348521640, 117780873397, 179306456282, 272909472119,
+  415284741506
+);
+my @_kap_table = (
+  [34, 152, 669, 2866, 12139, 50444, 207945, 850518, 3460304],
+  [36, 168, 770, 3410, 14859, 63528, 268776, 1126507, 4690308],
+  [37, 177, 831, 3757, 16677, 72515, 311933, 1328443, 5616022],
+  [37, 182, 867, 3973, 17820, 78369, 340656, 1465590, 6257345],
+  [37, 185, 887, 4102, 18532, 82065, 359110, 1555251, 6682345],
+  [37, 186, 900, 4179, 18968, 84366, 370798, 1612613, 6957484],
+  [37, 187, 907, 4225, 19230, 85785, 378110, 1648966, 7133274],
+  [37, 187, 911, 4250, 19388, 86656, 382658, 1671825, 7244860],
+  [37, 187, 913, 4266, 19482, 87183, 385482, 1686157, 7315315],
+  [37, 187, 914, 4274, 19537, 87510, 387222, 1695113, 7359696],
+  [37, 187, 914, 4278, 19570, 87706, 388298, 1700690, 7387568],
+  [37, 187, 914, 4281, 19588, 87826, 388954, 1704157, 7405012],
+  [37, 187, 914, 4282, 19599, 87898, 389357, 1706292, 7415930],
+  [37, 187, 914, 4283, 19605, 87939, 389602, 1707607, 7422722],
+  [37, 187, 914, 4283, 19608, 87964, 389748, 1708412, 7426936],
+  [37, 187, 914, 4283, 19610, 87978, 389835, 1708902, 7429546],
+  [37, 187, 914, 4283, 19611, 87986, 389885, 1709202, 7431153],
+  [37, 187, 914, 4283, 19611, 87993, 389954, 1709640, 7433670]
+);
+my @_kap3 = (
+  30, 125, 513, 2082, 8401, 33427, 132405, 522296, 2055256, 8078110, 31720903,
+  124501149, 488559079, 1917099175, 7523351326, 29529842241, 115936539885,
+  455309498894, 1788677898150, 7029159258129
+);
+my @_kap_coef = (
+  [2, 0.613705638880109, 2.18831730559662, 5.89890261281201],
+  [1.04598885139057, -4.18921125353977, -11.7955435171026, -52.4742034484013],
+  [-4.4972234179203, 18.9303120890291, 6.49644932209856, 210.260930853247],
+  [4.89564738587174, -10.4743847675977, 16.7376567196489, -399.036449754478],
+  [0.841512423509669, -29.5711647710824, 46.4472211173472, -4.15689561635296],
+  [-4.12480702723553, 60.5013580489326, -147.091882602532, 1257.98834355287],
+  [4.66001821142519, -42.4813464831997, 101.149004472087, -1993.21840252002],
+  [-1.20541465554094, -1.83955376403245, 107.345427225131, 908.899155903812],
+  [-0.222199975637322, 32.2696693179376, -261.212733345837, 1087.09374029712],
+  [1.54469940665532, -30.8079574430977, 223.556410715803, -2007.5562582331],
+  [-0.375906318815524, 14.6681938710389, -65.4832157059868, 1298.58086912613],
+  [0.61179732121056, 0.0519539761147117, -57.7017635265342, -39.2248654752198],
+  [0.408923674242659, -4.52590474057026, 88.1977692238107, -648.62033356151],
+  [0.299265380497732, 4.25140134208072, -55.3310195737857, 600.37911908742],
+  [0.426774098961264, -1.41848215668334, 17.8447635404324, -252.574025853728],
+  [0.362269094022892, 0.588912774798396, 3.70742814238021, -4.15629653358202],
+  [0.380363188707192, 0.465283443900224, -6.50833229254996, 84.5267894750602],
+  [0.38030668151749, 0.121985818820902, 5.06855845716369, -61.8497304192774],
+  [0.377414229771628, 0.375901792829781, -1.02704887554556, 25.0548173539718],
+  [0.379171317138023, 0.272297228512853, 0.797267145116785, -2.20458906004584],
+  [0.378570568865543, 0.295277056426227, 0.744644260287504, -2.53234884412913],
+  [0.378688363527046, 0.296813300651701, 0.456879326276691, 3.26639912912094],
+  [0.378702113764704, 0.292609854499292, 0.645780053234672, -0.470077610860869],
+  [0.378685123145225, 0.294701580272188, 0.574833086922514, 0.899207278066461],
+  [0.378694722704572, 0.294008193785686, 0.590280725592166, 0.652980400877177],
+  [0.378693124015285, 0.294104616538388, 0.590759468932785, 0.598649444481496],
+  [0.378694003230028, 0.2941028142433, 0.588718061936388, 0.663556858095586],
+  [0.378694379955094, 0.294077261000993, 0.589803769184282, 0.634398876458381],
+  [0.378694561509523, 0.294078465426209, 0.589493828283466, 0.642629713106656],
+  [0.378694731886051, 0.294072374857016, 0.589569930334608, 0.64160381672579],
+  [0.378694828624009, 0.294069853302872, 0.58958084384829, 0.641333063554302],
+  [0.378694896899254, 0.294067920701568, 0.589582847390652, 0.641610297720452],
+  [0.37869503203406, 0.294063682872673, 0.589603994651216, 0.64159184927705]
+);
+my @_kap_max20 = (0, 0, 0, 262865, 207945, 130713, 72515, 37423, 18532, 8917, 4225, 1989, 913, 421);
+my @_kap_max32 = qw(
+  1 203280221 658662065 967785236 916899721 665533848 410630859 229679168
+  121092503 61600699 30653019 15043269 7315315 3535071 1700690 814699 389357
+  185245 87964 41599 19611 9184 4283 2001 914 421 187 84 37 15 7 2
+);
+my @_kap_max64 = qw(
+  1 425656284035217743 1701748900850019777 3167597434038354478
+  3787884015050788482 3378907169603895030 2466706950238087748
+  1571012171387856192 913164427599983727 499840874923678341 263157990621533964
+  135128109904869290 68283616225825256 34151861008771016 16967424859951587
+  8393048221327186 4139595949113890 2037655246635364 1001591348315641
+  491808604962296 241293656953012 118304122014405 57968649799947
+  28388662714236 13895161400556 6797526392535 3323560145881 1624109166018
+  793189260998 387148515886 188844769357 92054377509 44841620426 21827124353
+  10616326552 5159281045 2505087309 1215204383 588891145 285076316 137840686
+  66567488 32103728 15460810 7433670 3567978 1709640 817053 389954 185387
+  87993 41604 19611 9184 4283 2001 914 421 187 84 37 15 7 2
+);
+
+sub _kap_series {
+  my($k,$s) = @_;
+  my $z = log(2);
+  my $t = $s*$z+2;
+  my $l = 2*log($t);
+  my($a,$b,$c,$a1,$a2,$b2,$sum) = (0) x 7;
+  # Once the coefficients have reached their limits the remaining
+  # terms form an exponential series with a rapidly decreasing tail.
+  $k = 128 if $k > 128;
+  for my $h (1 .. $k) {
+    my $q = $_kap_coef[$h > 32 ? 32 : $h-1];
+    my $v = ($k-$h)*$z-2;
+    my $na1 = 2*$a - $q->[0];
+    my $na2 = 2*($a1-$na1);
+    my $na3 = 2*$a2 - 3*$na2;
+    my $nb2 = 2*($b-$q->[1] + $z*$a1);
+    my $nb3 = 2*($b2 + $z*$a2) - 3*$nb2;
+    my $nc3 = 2*($c + $z*($b2 + 0.5*$z*$a2)) - 3*$q->[2];
+    my $f = $q->[0] + ($q->[1]+$v*$na1 + ($q->[2]+$v*($nb2+$v*$na2/2)
+                    + ($q->[3]+$v*($nc3+$v*($nb3+$v*$na3/3)/2))/$t)/$t)/$t;
+    $sum = $sum * ($l/($k-$h+1)) + $f;
+    ($a,$b,$c,$a1,$a2,$b2) = (@$q[0..2],$na1,$na2,$nb2);
+  }
+  return $sum/$t;
+}
+
+sub _kap_base {
+  my($k,$s) = @_;
+  my $end = $k == 3 ? 40 : 18;
+  return _kap_series($k,$s) if $s >= $end;
+
+  my $row = $k == 3 ? \@_kap3 : $_kap_table[($k > 20 ? 21 : $k)-4];
+  my $i = $s < 6 ? 3 : int($s/2);
+  my $u = $s/2 - $i;
+  my($a,$b,$c,$d) = map { $row->[$_-2] / 4**$_ } $i-1 .. $i+2;
+  my $v = $b + 0.5*$u*($c-$a + $u*(2*$a-5*$b+4*$c-$d
+                      + $u*(3*($b-$c)+$d-$a)));
+  return $v if $s <= $end-4;
+  $u = ($s-($end-4))/4;
+  return $v + $u*$u*(3-2*$u)*(_kap_series($k,$s)-$v);
+}
+
+sub _kap_density {
+  my($k,$s) = @_;
+  my $step = log(1.5)/log(2);
+  my $d = _kap_base($k,$s);
+  my $j = int($s/$step+0.5);
+  if ($j >= 11 && $j <= $k && $j <= 40) {
+    my $u = 2*($s/$step-$j);
+    my $diff = $A078843[$j] / 1.5**$j - _kap_base($k,$j*$step);
+    $d += (1-$u*$u)*(1-$u*$u)*$diff;
+  }
+  return $d;
+}
+
+sub _kap_estimate {
+  my($k,$s) = @_;
+  my $d = _kap_density($k,$s);
+  my $bits = $s+$k < 26 ? 20 : $s+$k < 48 ? 32 : 64;
+  my $u = 2*($s+$k-$bits);
+  if (abs($u) < 1 && $k+6 < $bits) {
+    my $count = $bits == 20 ? $_kap_max20[$k] :
+                $bits == 32 ? $_kap_max32[$k] : $_kap_max64[$k];
+    my $diff = $count / 2**($bits-$k) - _kap_density($k,$bits-$k);
+    $d += (1-$u*$u)*(1-$u*$u)*$diff;
+  }
+  return $d;
+}
+
+# For large x interpolate between adjacent 25-bit significands.  Keep
+# 24 fractional bits in the counts so we can invert the same segment
+# even for large k.  Only the significand ever goes through NV.
+sub _kap_knot {
+  my($k,$i,$shift) = @_;
+  if ($i == 1<<25) { $i >>= 1; $shift++; }
+  if ($i == 1<<24 && $shift == 40 && $k < 64) {
+    return Mlshiftint($_kap_max64[$k],24);
+  }
+  my $s = $shift-$k + log($i)/log(2);
+  my $a = int($i * (1<<24) * _kap_estimate($k,$s) + 0.5);
+  $a = sprintf("%.0f",$a) if MPU_32BIT;   # avoid exponential notation
+  return Mlshiftint($a,$shift-$k);
+}
+
+my @_small_kaps;
+_register_free_sub(sub { @_small_kaps = () });
+sub _small_kap {
+  my($k) = @_;
+  $_small_kaps[$k] ||= Math::Prime::Util::almost_primes($k, $k == 3 ? 8192 : 64 << $k);
+}
+
 sub almost_prime_count_approx {
   my($k,$n) = @_;
   validate_integer_nonneg($k);
@@ -4901,48 +5084,28 @@ sub almost_prime_count_approx {
   return 0+($n >= 1) if $k == 0;
   return Math::Prime::Util::prime_count_approx($n) if $k == 1;
   return Math::Prime::Util::semiprime_count_approx($n) if $k == 2;
-  return 0 if ($n >> $k) == 0;
+  my $y = Mrshiftint($n,$k);
+  return 0 if $y == 0;
 
-  my $lo = Math::Prime::Util::almost_prime_count_lower($k, $n);
-  my $hi = Math::Prime::Util::almost_prime_count_upper($k, $n);
-
-  if ($k == 3) {
-    my $x  = 0.0 + "$n";
-    my $l1 = log($x);
-    my $l2 = log($l1);
-    my($a,$s) = (1.0,2.0);
-    if    ($x <=      638) { $s = 1.554688; $a = 0.865814; }
-    elsif ($x <=     1544) { $s = 1.050000; $a = 0.822256; }
-    elsif ($x <=     1927) { $s = 0.625000; $a = 0.791747; }
-    elsif ($x <=   486586) { $s = 2.865611; $a = 1.004090; }
-    elsif ($x <=  1913680) { $s = 2.790963; $a = 0.999618; }
-    elsif ($x <= 22347532) { $s = 2.719238; $a = 0.995635; }
-    elsif ($x <= 2.95e8)   { $s = 2.584473; $a = 0.988802; }
-    elsif ($x <= 4.20e9)   { $s = 2.457108; $a = 0.983098; }
-    elsif ($x <= 7.07e10)  { $s = 2.352818; $a = 0.978931; }
-    elsif ($x <= 1.36e12)  { $s = 2.269745; $a = 0.975953; }
-    elsif ($x <= 4.1e13)   { $s = 2.203002; $a = 0.973796; }
-    elsif ($x <= 9.2e14)   { $s = 2.148463; $a = 0.972213; }
-    else                   { $s = 2.119279; $a = 0.971438; }
-    my $est = 0.5*$a*$x*(($l2+0.26153)*($l2+0.26153)) / ($l1+$s) + 0.5;
-    return $est < $lo ? $lo : $est > $hi ? $hi : Mtoint($est);
+  if ($y < 64 || ($k == 3 && $n <= 8192)) {
+    # For y < 64 at most 10 factors can be odd, since (3/2)^11 > 64.
+    ($k,$n) = (10,Mrshiftint($n,$k-10)) if $k > 10;
+    my $s = _small_kap($k);
+    return 1 + _binary_search($n+1, 0, scalar @$s, sub { $s->[$_[0]] });
   }
-
-  {
-    my $mult = 0.5;
-    if ($n < 2**32 && $k < 13) {
-      $mult = 0.9;
-    } elsif ($k > 11) {
-      $mult = 0.20;
-    } else {
-      $mult = 0.76;
-    }
-    return Mtoint($lo + ($hi - $lo) * $mult + 0.5) unless ref($lo) || ref($hi);
-
-    my $imult = int($mult * (1<<16));
-    my $est = Mmuladdint(Msubint($hi,$lo), $imult, Mlshiftint($lo,16));
-    return Mrshiftint($est,16);
+  if ($n < 2**40) {
+    $y = (0+"$n") / 2**$k;
+    return Mtoint(int($y * _kap_estimate($k,log($y)/log(2)) + 0.5));
   }
+  my $shift = Mlogint($n,2)-24;
+  my $i = Mrshiftint($n,$shift);
+  my $a = _kap_knot($k,$i,$shift);
+  my $r = Msubint($n,Mlshiftint($i,$shift));
+  if ($r) {
+    my $b = _kap_knot($k,$i+1,$shift);
+    $a = Maddint($a,Mrshiftint(Mmulint(Msubint($b,$a),$r),$shift));
+  }
+  return Mrshiftint(Maddint($a,1<<23),24);
 }
 
 sub nth_twin_prime {
@@ -5110,8 +5273,17 @@ sub almost_prime_count_lower {
   return Math::Prime::Util::prime_count_lower($n) if $k == 1;
   return Msemiprime_count($n) if $k == 2 && $n < 256;
 
+  my $isn64bit = Mrshiftint($n,64) == 0;
+  if (!$isn64bit && $k >= 5) {
+    # Multiplying a j-almost-prime by 2^(k-j) gives a k-almost-prime.
+    # Use both the known counts at 2^64-1 and the k=4 lower bound.
+    my $j = $k - (Mlogint($n,2)-64);
+    $j = 4 if $j < 4;
+    my $lo = almost_prime_count_lower(4,Mrshiftint($n,$k-4));
+    return Mvecmax($lo, $_kap_max64[$j]);
+  }
   my $bound = 0;
-  my $x = 0.0 + "$n";
+  my $x = $n < 1e290 ? 0.0 + "$n" : _upgrade_to_float("$n",32);
   my $logx = log($x);
   my $loglogx = log($logx);
   my $logplus = $loglogx + 0.26153;
@@ -5120,18 +5292,11 @@ sub almost_prime_count_lower {
   my @lower32 = (0,0, 1.004,  0.7383, 0.6828, 0.5939,0.3594,0.2222,0.1438,0.09754,0.06981,0.05245,0.04151, 0.03461,0.03006,0.02709,0.02553,0.02502,0.02552,0.02697,0.02945);
   my @lower64 = (0,0,1.011,0.8093,0.7484,0.6465,0.3982,0.2463,0.1571,0.1048,0.07363,0.0545,0.0422, 0.0331,0.0270,0.0232,0.0208,0.0194,0.0190,0.0193,0.0203, 0.0222,0.0252,0.0295,0.0356,0.0444,0.0570,0.0753,0.102,0.14,0.20,0.297,0.44,0.68,1.07,1.71,2.8,4.7,8.0,13.89,23.98);
   # TODO: These are likely still too high
-  my @lower   = (0,0,1.011,0.8093,0.7484,0.6465,0.3982,0.2463,0.1571,0.1048,0.07363,0.0545,0.0422, 0.0331,0.0270,
- 0.0230,0.0200,0.0187,0.018,0.018,0.019,0.020,0.020,0.027,0.032,0.040,0.051,0.068,0.090,0.12,0.18,0.26,0.355);
 
   my $multl;
-  my $isn64bit = Mrshiftint($n,64) == 0;
   if    ($n <=    1048575) { $multl = $lower20[$k]; }
   elsif ($n <= 4294967295) { $multl = $lower32[$k]; }
-  elsif ($isn64bit)        { $multl = $lower64[$k]; }
-  else {
-    push @lower, 1.5 * $lower[$#lower] until defined $lower[$k];
-    $multl = $lower[$k];
-  }
+  else                     { $multl = $lower64[$k]; }
 
   if ($k == 2) {
     if ($x <= 1e12) {
@@ -5181,11 +5346,20 @@ sub almost_prime_count_upper {
   return Math::Prime::Util::prime_count_upper($n) if $k == 1;
   return Msemiprime_count($n) if $k == 2 && $n < 256;
 
-  # In theory we might have reduced k/n to where XS can handle it.
-  # We should consider handling that, especially for k >= 5.
-
+  my $isn64bit = Mrshiftint($n,64) == 0;
+  if (!$isn64bit && $k >= 5) {
+    # Each odd part m occurs at most once, and m / 2^Omega(m) <= n / 2^k.
+    # Hence the count is at most n/2^k times sum_{odd m<=n} 2^Omega(m)/m.
+    # Write 2^Omega = tau * h (Dirichlet convolution), h(p)=0 and
+    # h(p^a)=2^(a-2) for a>=2.  The sum of h(m)/m over odd m is at most
+    # prod_{i>=3} (1+1/(i*(i-2))) = 2, by telescoping.  The tau sum is
+    # at most the square of the odd harmonic sum, <= (1 + log(n)/2)^2.
+    my $bits = Mlogint($n,2)+1;
+    my $hi = Mrshiftint(Mmulint($n,($bits+2)**2),$k+1);
+    return Mvecmin($hi, Mrshiftint(Madd1int($n),1));
+  }
   my $bound = 0;
-  my $x = 0.0 + "$n";
+  my $x = $n < 1e290 ? 0.0 + "$n" : _upgrade_to_float("$n",32);
   my $logx = log($x);
   my $loglogx = log($logx);
   my $logplus = $loglogx + 0.26153;
@@ -5199,16 +5373,10 @@ sub almost_prime_count_upper {
   0.205,0.287,0.410,
   0.60,0.90,1.36,2.12,3.35,5.38,8.83,14.75,25.07);
 
-  # TODO: These bounds are likely to not be accurate for large inputs
-
   my $multu;
-  my $isn64bit = Mrshiftint($n,64) == 0;
   if    ($n <=    1048575) { $multu = $upper20[$k]; }
   elsif ($n <= 4294967295) { $multu = $upper32[$k]; }
-  else {
-    push @upper64, 2.1 * $upper64[$#upper64] until defined $upper64[$k];
-    $multu = $upper64[$k];
-  }
+  else                     { $multu = $upper64[$k]; }
 
   if ($k == 2) {
     # Bayless Corollary 5.1
@@ -5262,8 +5430,6 @@ sub _kap_reduce_nth {   # returns reduction amount r
   my($k, $n) = @_;
   return 0 if $k <= 1;
 
-  # We could calculate new values as needed.
-  my @A078843 = (1, 2, 3, 5, 8, 14, 23, 39, 64, 103, 169, 269, 427, 676, 1065, 1669, 2628, 4104, 6414, 10023, 15608, 24281, 37733, 58503, 90616, 140187, 216625, 334527, 516126, 795632, 1225641, 1886570, 2901796, 4460359, 6851532, 10518476, 16138642, 24748319, 37932129, 58110457, 88981343, 136192537, 208364721, 318653143, 487128905, 744398307, 1137129971, 1736461477, 2650785552, 4045250962, 6171386419, 9412197641, 14350773978, 21874583987, 33334053149, 50783701654, 77348521640, 117780873397, 179306456282, 272909472119, 415284741506);
   my $r = 0;
   if ($k > $#A078843) {
     return 0 if $n >= $A078843[-1];
@@ -5348,28 +5514,52 @@ sub nth_almost_prime_approx {
   validate_integer_nonneg($n);
   return undef if $n == 0;
   return Mlshiftint(1,$k) if $n == 1;
-  return undef if $k == 0;  # n==1 already returned
+  return undef if $k == 0;
   return Math::Prime::Util::nth_prime_approx($n) if $k == 1;
   return Math::Prime::Util::nth_semiprime_approx($n) if $k == 2;
   return _fast_small_nth_almost_prime($k,$n) if $n < 8;
 
-  my $r = _kap_reduce_nth($k,$n);
-  if ($r > 0) {
-    my $nth = Math::Prime::Util::nth_almost_prime_approx($k-$r, $n);
-    return Mmulint($nth, Mpowint(2,$r));
+  my $cut = $k == 3 ? $_kap3[3] : $_kap_table[($k>10 ? 10 : $k)-4][1];
+  if ($n <= $cut) {
+    my $r = $k > 10 ? $k-10 : 0;
+    return Mlshiftint(_small_kap($k-$r)->[$n-1],$r);
   }
 
-  my $lo = Math::Prime::Util::nth_almost_prime_lower($k, $n);
-  my $hi = Math::Prime::Util::nth_almost_prime_upper($k, $n);
-
-  # TODO: Add interpolation speedup steps
-
-  while ($lo < $hi) {
-    my $mid = $lo + (($hi-$lo) >> 1);
-    if (almost_prime_count_approx($k,$mid) < $n) { $lo = $mid+1; }
-    else                                         { $hi = $mid; }
+  # Invert y*density(k,log2(y)) at n-1/2 in log space.  This keeps
+  # very large arguments in range and avoids searching from loose bounds.
+  my $e = $n < 2**50 ? 0 : Mlogint($n,2)-49;
+  my $m = $e ? Mrshiftint($n,$e) : $n;
+  my $l = $e + log((0+"$m") - ($e ? 0 : 0.5))/log(2);
+  my $s = $l;
+  my($last,$flast,$d);
+  for (1 .. 10) {
+    $s = 6 if $s < 6;
+    $d = _kap_estimate($k,$s);
+    my $f = $s-$l + log($d)/log(2);
+    last if abs($f) < 1e-14 || (defined $last && $f == $flast);
+    my $step = defined $last ? $f * ($s-$last)/($f-$flast) : $f;
+    ($last,$flast,$s) = ($s,$f,$s-$step);
   }
-  $lo;
+  if ($s+$k < 40) {
+    my $x = ((0+"$n")-0.5) * 2**$k / $d;
+    return Mtoint(int($x)+($x > int($x)));
+  }
+  # Locate the segment containing n-1/2, then invert it in integers.
+  my $shift = int($s)+$k-24;
+  my $i = int((1<<24) * 2**($s-int($s)));
+  my $t = Msubint(Mlshiftint($n,24),1<<23);
+  my $a = _kap_knot($k,$i,$shift);
+  my $b = _kap_knot($k,$i+1,$shift);
+  if ($t <= $a) {
+    if ($i == 1<<24) { $i <<= 1; $shift--; }
+    ($a,$b) = (_kap_knot($k,--$i,$shift),$a);
+  } elsif ($t > $b) {
+    $i++;
+    if ($i == 1<<25) { $i >>= 1; $shift++; }
+    ($a,$b) = ($b,_kap_knot($k,$i+1,$shift));
+  }
+  my $r = Mcdivint(Mlshiftint(Msubint($t,$a),$shift),Msubint($b,$a));
+  return Maddint(Mlshiftint($i,$shift),$r);
 }
 
 sub _interp_linear {
