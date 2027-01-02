@@ -1,3 +1,4 @@
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,7 +8,6 @@
 #include "lucky_numbers.h"
 #include "inverse_interpolate.h"
 #include "ds_bitmask126.h"
-#include "mathl.h"
 
 static const int _verbose = 0;
 
@@ -309,31 +309,31 @@ UV* lucky_sieve_cgen(UV *size, UV n) {
  * The paper substitutes 2 for the first lucky number, but its indexing agrees
  * with ours from the second term onward.  Move generously away from the real
  * bound before truncation so floating-point evaluation cannot reverse it. */
-static UV _lucky_bound_to_uv(long double est, bool upper) {
-  long double err = 1.0L + 1.0e-12L * fabsl(est);
+static UV _lucky_bound_to_uv(double est, bool upper) {
+  double err = 1.0 + 1.0e-12 * fabs(est);
   est += upper ? err : -err;
-  if (est <= 0.0L) return 0;
-  if (est >= (long double)UV_MAX) return UV_MAX;
+  if (est <= 0.0) return 0;
+  if (est >= (double)UV_MAX) return UV_MAX;
   return (UV)est;
 }
 
 /* Strict lower bound: ell_n > n log(n), for every n >= 1. */
 static UV _nth_lucky_theorem_lower(UV n) {
-  long double fn = n;
-  return _lucky_bound_to_uv(fn * logl(fn), 0);
+  double fn = n;
+  return _lucky_bound_to_uv(fn * log(fn), 0);
 }
 
 /* Inclusive integer upper bound derived from Sanna's strict upper bounds. */
 static UV _nth_lucky_theorem_upper(UV n) {
-  long double fn, logn, loglogn, est;
+  double fn, logn, loglogn, est;
   if (n <= 3) return (n == 0) ? 0 : _small_lucky[n-1];
   fn = n;
-  logn = logl(fn);
-  loglogn = logl(logn);
-  est = fn * (logn + 0.5L*loglogn*loglogn +
+  logn = log(fn);
+  loglogn = log(logn);
+  est = fn * (logn + 0.5*loglogn*loglogn +
               ((n <= UVCONST(10000000))
-                ? 1.0L
-                : 1.239L*loglogn + 3.016L));
+                ? 1.0
+                : 1.239*loglogn + 3.016));
   return _lucky_bound_to_uv(est, 1);
 }
 

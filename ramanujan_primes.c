@@ -42,7 +42,7 @@ static const uint8_t small_ram_primes[] = {
  */
 
 UV nth_ramanujan_prime_upper(UV n) {
-  long double R = 0, D = 0.565;
+  double R = 0, D = 0.565;
 
   FAST_SMALL_NTH(n);
 

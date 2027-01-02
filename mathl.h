@@ -3,16 +3,16 @@
 
 #include <float.h>
 #include <math.h>
+#include "ptypes.h"
 
-/* Use long double to get a little more precision when we're calculating the
- * math functions -- especially those calculated with a series.  Long double
- * is defined in C89 (ISO C).  Note that 'long double' on many platforms is
- * identical to 'double so it may buy us nothing.  But it's worth trying.
- *
- * While the type was in C89, math functions using it are in C99.  A few
- * systems lacked support for years (e.g. NetBSD and FreeBSD).
- */
+#ifdef LDBL_INFINITY
+  #undef INFINITY
+  #define INFINITY LDBL_INFINITY
+#elif !defined(INFINITY)
+  #define INFINITY (DBL_MAX + DBL_MAX)
+#endif
 
+/* Some older systems have long double but lack its C99 math functions. */
 #undef HAS_LDBL_FUNCS
 #if defined(__FreeBSD__) && (__FreeBSD_version < 1000034)
   /* Added in 2013. */
@@ -24,35 +24,52 @@
   /* We don't have them */
 #endif
 
-#ifdef HAS_LDBL_FUNCS
-  /* math.h should give us these as functions or macros.
-   *
-   *  extern long double fabsl(long double);
-   *  extern long double floorl(long double);
-   *  extern long double ceill(long double);
-   *  extern long double sqrtl(long double);
-   *  extern long double powl(long double, long double);
-   *  extern long double expl(long double);
-   *  extern long double logl(long double);
-   *  extern long double log1pl(long double);
-   */
+/* The math library can have less range and precision than LNV storage. */
+#if defined(USE_QUADMATH)
+  #define loglnv(x)          logq(x)
+  #define explnv(x)          expq(x)
+  #define sqrtlnv(x)         sqrtq(x)
+  #define powlnv(x,y)        powq(x,y)
+  #define fabslnv(x)         fabsq(x)
+  #define floorlnv(x)        floorq(x)
+  #define ceillnv(x)         ceilq(x)
+  #define LNV_MATH_MAX       FLT128_MAX
+  #define LNV_MATH_MAX_EXP   FLT128_MAX_EXP
+  #define LNV_MATH_EPSILON   FLT128_EPSILON
+#elif defined(HAS_LDBL_FUNCS)
+  #define loglnv(x)          logl(x)
+  #define explnv(x)          expl(x)
+  #define sqrtlnv(x)         sqrtl(x)
+  #define powlnv(x,y)        powl(x,y)
+  #define fabslnv(x)         fabsl(x)
+  #define floorlnv(x)        floorl(x)
+  #define ceillnv(x)         ceill(x)
+  #define LNV_MATH_MAX       LDBL_MAX
+  #define LNV_MATH_MAX_EXP   LDBL_MAX_EXP
+  #define LNV_MATH_EPSILON   LDBL_EPSILON
 #else
-  #define fabsl(x)    (long double) fabs( (double) (x) )
-  #define floorl(x)   (long double) floor( (double) (x) )
-  #define ceill(x)    (long double) ceil( (double) (x) )
-  #define sqrtl(x)    (long double) sqrt( (double) (x) )
-  #define powl(x, y)  (long double) pow( (double) (x), (double) (y) )
-  #define expl(x)     (long double) exp( (double) (x) )
-  #define logl(x)     (long double) log( (double) (x) )
-  #define log1pl(x)   (long double) log1p( (double) (x) )
+  /* Lambert W needs log(x) and log(x/w) even when x exceeds DBL_MAX.
+   * Scale by powers of the radix before converting to double. */
+  static INLINE LNV loglnv(LNV x) {
+    int scale = 0;
+    if (x == INFINITY) return x;
+    while (x > DBL_MAX) { x *= DBL_MIN; scale++; }
+    while (x > 0 && x < DBL_MIN) { x /= DBL_MIN; scale--; }
+    return (LNV)log((double)x) - scale * (LNV)log(DBL_MIN);
+  }
+  static INLINE LNV fabslnv(LNV x) {
+    return x == 0 ? LNV_ZERO : (x < 0 ? -x : x);
+  }
+  #define explnv(x)          ((LNV)exp((double)(x)))
+  #define sqrtlnv(x)         ((LNV)sqrt((double)(x)))
+  #define powlnv(x,y)        ((LNV)pow((double)(x),(double)(y)))
+  #define floorlnv(x)        ((LNV)floor((double)(x)))
+  #define ceillnv(x)         ((LNV)ceil((double)(x)))
+  #define LNV_MATH_MAX       DBL_MAX
+  #define LNV_MATH_MAX_EXP   DBL_MAX_EXP
+  #define LNV_MATH_EPSILON   DBL_EPSILON
 #endif
 
-#ifdef LDBL_INFINITY
-  #undef INFINITY
-  #define INFINITY LDBL_INFINITY
-#elif !defined(INFINITY)
-  #define INFINITY (DBL_MAX + DBL_MAX)
-#endif
 #ifndef LDBL_EPSILON
   #define LDBL_EPSILON 1e-16
 #endif

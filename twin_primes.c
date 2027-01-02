@@ -120,15 +120,15 @@ UV twin_prime_count_approx(UV n)
   if (n < 2000) return twin_prime_count(n);
   {
     /* Sebah and Gourdon 2002 */
-    const long double two_C2 = 1.32032363169373914785562422L;
-    const long double two_over_log_two = 2.8853900817779268147198494L;
-    long double ln = (long double) n;
-    long double logn = logl(ln);
-    long double li2 = Ei(logn) + two_over_log_two-ln/logn;
+    const LNV two_C2 = LNVCONST(1.32032363169373914785562422);
+    const LNV two_over_log_two = LNVCONST(2.8853900817779268147198494);
+    LNV ln = (LNV) n;
+    LNV logn = loglnv(ln);
+    LNV li2 = Ei(logn) + two_over_log_two-ln/logn;
     /* Try to minimize MSE. */
     /* We compromise to prevent discontinuities. */
     if (n < 32000000) {
-      long double fm;
+      double fm;
       if      (n <    4000) fm = 0.2952;
       else if (n <    8000) fm = 0.3102;
       else if (n <   16000) fm = 0.3090;
@@ -141,9 +141,9 @@ UV twin_prime_count_approx(UV n)
       else if (n < 4000000) fm = .3067 + (n-1000000) * (.3041-.3067) / (4000000-1000000);
       else if (n <16000000) fm = .3041 + (n-4000000) * (.2983-.3041) / (16000000-4000000);
       else                  fm = .2983 + (n-16000000) * (.2961-.2983) / (32000000-16000000);
-      li2 *= fm * logl(12+logn);
+      li2 *= fm * loglnv(12+logn);
     }
-    return (UV) (two_C2 * li2 + 0.5L);
+    return (UV) (two_C2 * li2 + 0.5);
   }
 }
 
@@ -169,7 +169,7 @@ UV nth_twin_prime(UV n)
   }
 
   end = UV_MAX - 16;
-  dend = 800.0 + 1.01L * (double)nth_twin_prime_approx(n);
+  dend = 800.0 + 1.01 * (double)nth_twin_prime_approx(n);
   if (dend < (double)end) end = (UV) dend;
 
   beg = 2;
@@ -218,10 +218,10 @@ UV nth_twin_prime(UV n)
 
 UV nth_twin_prime_approx(UV n)
 {
-  long double fn = (long double) n;
-  long double flogn = logl(n);
-  long double fnlog2n = fn * flogn * flogn;
-  long double dlo, dhi;
+  double fn = (double) n;
+  double flogn = log(fn);
+  double fnlog2n = fn * flogn * flogn;
+  double dlo, dhi;
   UV lo, hi;
 
   if (n < 6)
@@ -239,8 +239,8 @@ UV nth_twin_prime_approx(UV n)
       : n >= 1e7  ? 1.31 * fnlog2n
       : n >= 1200 ? 1.70 * fnlog2n
                   : 2.30 * fnlog2n + 5;
-  lo = dlo >= (long double) MPU_MAX_TWIN_PRIME ? MPU_MAX_TWIN_PRIME : (UV)dlo;
-  hi = dhi >= (long double) MPU_MAX_TWIN_PRIME ? MPU_MAX_TWIN_PRIME : (UV)dhi;
+  lo = dlo >= (double) MPU_MAX_TWIN_PRIME ? MPU_MAX_TWIN_PRIME : (UV)dlo;
+  hi = dhi >= (double) MPU_MAX_TWIN_PRIME ? MPU_MAX_TWIN_PRIME : (UV)dhi;
   if (lo >= hi || lo >= MPU_MAX_TWIN_PRIME || twin_prime_count_approx(hi) < n)
     return MPU_MAX_TWIN_PRIME;
 

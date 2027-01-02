@@ -91,6 +91,7 @@ plan tests => 3 + 6 + 6 + 1
               + scalar(keys(%rvals))
               + scalar(keys(%rzvals))
               + scalar(keys(%lamvals))
+              + 1 # Real functions at precision and range boundaries
               + 4 # LambertW branch point and quadmath range
               + 1
               ;
@@ -144,6 +145,58 @@ while (my($n, $lin) = each (%lamvals)) {
 }
 
 my $xs = Math::Prime::Util::prime_get_config->{'xs'};
+subtest 'Riemann R and zeta at precision and range boundaries' => sub {
+  # Independent values from Arb, using the Gram series for R.
+  cmp_closeto(RiemannR(0.5), 0.66352623811245742122967887591,
+              1e-14, 'R below 1 includes the alternating terms');
+  require Math::BigFloat;
+  my $b = Math::BigFloat->new('0.0625');
+  $b->accuracy(20);
+  cmp_closeto(RiemannR($b), Math::BigFloat->new('0.22160773329201974023'),
+              1e-19, 'R compensates for cancellation in BigFloat');
+  is($b->accuracy(), 20, 'R preserves the input accuracy');
+  SKIP: {
+    skip 'Math::BigRat unavailable', 1 unless eval { require Math::BigRat; 1 };
+    my $r = Math::BigRat->new('1/16');
+    $r->accuracy(20);
+    cmp_closeto(RiemannR($r), Math::BigFloat->new('0.22160773329201974023'),
+                1e-19, 'R accepts a non-integral BigRat');
+  }
+  SKIP: {
+    skip 'Extended cancellation check', 1 unless $ENV{EXTENDED_TESTING};
+    cmp_closeto(RiemannR(2**-64), 0.00024735104911999028711525675583,
+                3e-18, 'R of a small scalar');
+  }
+  SKIP: {
+    my $d = 2**-60;
+    skip 'Need XS with enough bits to resolve the pole', 3
+      unless $xs && 1 + $d/4 > 1;
+    for my $s (-1,1) {
+      cmp_closeto($s*$d*RiemannZeta(1 + $s*$d), 1, 1e-14,
+                  "zeta at 1 + ($s * 2^-60)");
+    }
+    cmp_ok(RiemannR(1 + $d), '>', 1, 'R preserves the increment above 1');
+  }
+  SKIP: {
+    skip 'Need XS with binary128 scalar precision', 1
+      unless $xs && 1 + 2**-110 > 1;
+    # Subtract the pole to check the constant term, Euler's gamma minus 1.
+    cmp_closeto(RiemannZeta(1 + 2**-60) - 2**60, -0.42278433509846713939,
+                3e-15, 'zeta retains its constant term next to the pole');
+  }
+  SKIP: {
+    my $tiny = 2**-1100;
+    my $large = 1e200 * 1e200;
+    skip 'Need XS and a wider exponent range', 3
+      unless $xs && $tiny > 0 && $large/2 < $large;
+    cmp_closeto(RiemannZeta(1100)/$tiny, 1, 1e-14, 'zeta(1100) - 1 is near 2^-1100');
+    cmp_closeto(RiemannR($large)/$large, 0.00108691759602045495673338203,
+                2e-17, 'R of a finite value near 1e400');
+    cmp_closeto(LambertW($large), 914.21597036265132526, 1e-11,
+                'LambertW of a finite value beyond binary64 range');
+  }
+};
+
 SKIP: {
   skip "Testing the native LambertW implementation", 1 unless $xs;
   # This input is exactly representable in binary64.  References from PARI/GP.

@@ -595,7 +595,8 @@ sub RiemannR {
   croak "Parameter must be defined" if !defined $n;
   croak("Invalid input to RiemannR:  x must be > 0") if $n <= 0;
 
-  return _XS_RiemannR($n) if !ref($n) && $_Config{'xs'};
+  # Below 1/8 the alternating Gram series needs extra working digits.
+  return _XS_RiemannR($n) if !ref($n) && $_Config{'xs'} && $n >= 0.125;
 
   require Math::Prime::Util::PP;
   return Math::Prime::Util::PP::RiemannR($n);

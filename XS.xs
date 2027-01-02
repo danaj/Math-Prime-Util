@@ -3417,7 +3417,8 @@ void inverse_li_nv(IN SV* svx)
     const char *xstr;
     STRLEN xlen;
     int xtype;
-    NV x, ret;
+    NV x;
+    LNV ret;
   PPCODE:
     SvGETMAGIC(svx);
     if (SvOK(svx)) {
@@ -3426,9 +3427,9 @@ void inverse_li_nv(IN SV* svx)
       if (xtype && !(xtype & (IS_NUMBER_INFINITY | IS_NUMBER_NAN))) {
         x = SvROK(svx) ? STRTONV(xstr) : SvNV(svx);
         if (x >= 0.0 && MPU_NV_ISFINITE(x)) {
-          ret = (NV)lnv_inverse_li(x);
-          if (MPU_NV_ISFINITE(ret))
-            XSRETURN_NV(ret);
+          ret = lnv_inverse_li(x);
+          if (ret >= 0 && ret <= MPU_NV_MAX)
+            XSRETURN_NV((NV)ret);
           croak("inverse_li_nv: result is outside native floating-point range");
         }
       }
@@ -4149,16 +4150,7 @@ void next_farey(IN SV* svn, IN SV* svfrac)
 
 void Pi(IN SV* svdigits = 0)
   PREINIT:
-#ifdef USE_QUADMATH
-    const UV mantsize = FLT128_DIG;
-    const NV pival = 3.141592653589793238462643383279502884197169Q;
-#elif defined(USE_LONG_DOUBLE) && defined(HAS_LONG_DOUBLE)
-    const UV mantsize = LDBL_DIG;
-    const NV pival = 3.141592653589793238462643383279502884197169L;
-#else
-    const UV mantsize = DBL_DIG;
-    const NV pival = 3.141592653589793238462643383279502884197169;
-#endif
+    const NV pival = MPU_NVCONST(3.141592653589793238462643383279502884197169);
     UV digits;
     int status;
   PPCODE:
@@ -4166,7 +4158,7 @@ void Pi(IN SV* svdigits = 0)
     digits = 0;
     if (items > 0)
       status = _validate_and_set(&digits, aTHX_ svdigits, IFLAG_NONNEG);
-    if (status != 1 || digits > mantsize)
+    if (status != 1 || digits > MPU_NV_DIG)
       DISPATCHPP_RETURN();
     if (digits == 0)
       XSRETURN_NV( pival );
@@ -5697,12 +5689,12 @@ _XS_ExponentialIntegral(IN SV* x)
   CODE:
     nv = !SvROK(x)  ?  SvNV(x)  :  STRTONV(SvPV_nolen(x));
     switch (ix) {
-      case 0: ret = Ei(nv); break;
-      case 1: ret = Li(nv); break;
-      case 2: ret = (NV) ld_riemann_zeta(nv); break;
+      case 0: ret = (NV) Ei(nv); break;
+      case 1: ret = (NV) Li(nv); break;
+      case 2: ret = (NV) lnv_riemann_zeta(nv); break;
       case 3: ret = (NV) RiemannR(nv,0); break;
       case 4:
-      default:ret = lambertw(nv); break;
+      default:ret = (NV) lambertw(nv); break;
     }
     RETVAL = ret;
   OUTPUT:
@@ -6155,7 +6147,7 @@ void chebyshev_theta(IN SV* svn)
     UV n;
   PPCODE:
     if (_validate_and_set(&n, aTHX_ svn, IFLAG_NONNEG)) {
-      NV r = (ix==0)  ?  chebyshev_theta(n)  :  chebyshev_psi(n);
+      NV r = (NV) ((ix==0) ? chebyshev_theta(n) : chebyshev_psi(n));
       XSRETURN_NV(r);
     }
     DISPATCHPP_RETURN();  /* Result is FP */

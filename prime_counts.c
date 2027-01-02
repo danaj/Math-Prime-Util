@@ -373,18 +373,18 @@ UV prime_count(UV n)
 UV prime_count_approx(UV n)
 {
   if (n < 3000000) return segment_prime_count(2, n);
-  return (UV) (RiemannR((long double) n, 1e-6) + 0.5);
+  return (UV) (RiemannR((LNV) n, 1e-6) + 0.5);
 }
 
 
 UV prime_count_lower(UV n)
 {
-  long double fn, fl1, fl2, lower, a;
+  LNV fn, fl1, fl2, lower, a;
 
   if (n < 33000) return segment_prime_count(2, n);
 
-  fn  = (long double) n;
-  fl1 = logl(n);
+  fn  = (LNV) n;
+  fl1 = loglnv(fn);
   fl2 = fl1 * fl1;
 
   /* Axler 2014: https://arxiv.org/abs/1409.1780  (v7 2016), Cor 3.6
@@ -401,20 +401,20 @@ UV prime_count_lower(UV n)
     lower = fn / (fl1 - 1 - 1/fl1 - 2.975666/fl2 - 13.024334/(fl1*fl2) + a/(fl2*fl2));
   } else if (n < UVCONST(4000000000)) {
     /* Loose enough that FP differences in Li(n) should be ok. */
-    a = (n <     88783) ?   4.0L
-      : (n <    300000) ?  -3.0L
-      : (n <    303000) ?   5.0L
-      : (n <   1100000) ?  -7.0L
-      : (n <   4500000) ? -37.0L
-      : (n <  10200000) ? -70.0L
-      : (n <  36900000) ? -53.0L
-      : (n <  38100000) ? -29.0L
-      :                   -84.0L;
-    lower = Li(fn) - (sqrtl(fn)/fl1) * (1.94L + 2.50L/fl1 + a/fl2);
+    a = (n <     88783) ?   4.0
+      : (n <    300000) ?  -3.0
+      : (n <    303000) ?   5.0
+      : (n <   1100000) ?  -7.0
+      : (n <   4500000) ? -37.0
+      : (n <  10200000) ? -70.0
+      : (n <  36900000) ? -53.0
+      : (n <  38100000) ? -29.0
+      :                   -84.0;
+    lower = Li(fn) - (sqrtlnv(fn)/fl1) * (LNVCONST(1.94) + LNVCONST(2.50)/fl1 + a/fl2);
   } else {                         /* Dusart 2018 Lemma 2.2 */
-    lower = Li(fn) - 2*sqrtl(fn)/fl1;
+    lower = Li(fn) - 2*sqrtlnv(fn)/fl1;
   }
-  return (UV) ceill(lower);
+  return (UV) ceillnv(lower);
 }
 
 typedef struct {
@@ -450,21 +450,21 @@ static const thresh_t _upper_thresh[] = {
 UV prime_count_upper(UV n)
 {
   int i;
-  long double fn, fl1, fl2, upper, a;
+  LNV fn, fl1, fl2, upper, a;
 
   if (n < 33000) return segment_prime_count(2, n);
 
-  fn  = (long double) n;
-  fl1 = logl(n);
+  fn  = (LNV) n;
+  fl1 = loglnv(fn);
   fl2 = fl1 * fl1;
 
   /* Axler 2014: https://arxiv.org/abs/1409.1780  (v7 2016), Cor 3.5
    *
-   * upper = fn/(fl1-1.0L-1.0L/fl1-3.35L/fl2-12.65L/fl3-89.6L/fl4);
-   * return (UV) floorl(upper);
+   * upper = fn/(fl1-1.0-1.0/fl1-3.35/fl2-12.65/fl3-89.6/fl4);
+   * return (UV) floorlnv(upper);
    *
    * Axler 2022: https://arxiv.org/pdf/2203.05917.pdf (v4 2022): Cor 4.4
-   *  Cor 4.4: fl2 3.024334L fl3 12.975666 fl4 71.048668 fl5 533.594
+   *  Cor 4.4: fl2 LNVCONST(3.024334) fl3 12.975666 fl4 71.048668 fl5 533.594
    *  Thm 1.3: fl2,fl3,fl4 as above   fl5 461.364417856444 fl6 4331.1
    *
    * These do not improve on the bound of Li(x) which covers all 64-bit n.
@@ -474,25 +474,25 @@ UV prime_count_upper(UV n)
     for (i = 0; i < (int)NUPPER_THRESH; i++)
       if (n < _upper_thresh[i].thresh)
         break;
-    a = (i < (int)NUPPER_THRESH)  ?  _upper_thresh[i].aval  :  2.334L;
-    upper = fn/fl1 * (1.0L + 1.0L/fl1 + a/fl2);
+    a = (i < (int)NUPPER_THRESH)  ?  _upper_thresh[i].aval  :  LNVCONST(2.334);
+    upper = fn/fl1 * (1.0 + 1.0/fl1 + a/fl2);
   } else if (fn < 101260000000.0) {
     /* For some smaller inputs we further tighten */
     a = (fn <   1100000000.0) ? 0.032    /* Empirical */
       : (fn <  10010000000.0) ? 0.027    /* Empirical */
       : (fn < 101260000000.0) ? 0.021    /* Empirical */
                               : 0.0;
-    upper = Li(fn) - a * fl1*sqrtl(fn)/25.132741228718345907701147L;
+    upper = Li(fn) - a * fl1*sqrtlnv(fn)/LNVCONST(25.132741228718345907701147);
   } else {
     /* Büthe  2015 1.10      : Pi(x) <= Li(x) for x <= 10^19 */
     /* Dusart 2018 Lemma 2.2 : Pi(x) <= Li(x) for x <= 10^20 */
     upper = Li(fn);
   }
-  return (UV) floorl(upper);
+  return (UV) floorlnv(upper);
 }
 
-static void simple_nth_limits(UV *lo, UV *hi, long double n, long double logn, long double loglogn) {
-  const long double a = (n < 228) ? .6483 : (n < 948) ? .8032 : (n < 2195) ? .8800 : (n < 39017) ? .9019 : .9484;
+static void simple_nth_limits(UV *lo, UV *hi, double n, double logn, double loglogn) {
+  const double a = (n < 228) ? .6483 : (n < 948) ? .8032 : (n < 2195) ? .8800 : (n < 39017) ? .9019 : .9484;
   *lo = n * (logn + loglogn - 1.0 + ((loglogn-2.10)/logn));
   *hi = n * (logn + loglogn - a);
   if (*hi < *lo) *hi = MPU_MAX_PRIME;
@@ -501,16 +501,16 @@ static void simple_nth_limits(UV *lo, UV *hi, long double n, long double logn, l
 /* The nth prime will be less or equal to this number */
 UV nth_prime_upper(UV n)
 {
-  long double fn, flogn, flog2n, upper, c, d;
+  double fn, flogn, flog2n, upper, c, d;
 
   if (n < NPRIMES_SMALL)
     return primes_small[n];
   if (n >= MPU_MAX_PRIME_IDX)
     return n == MPU_MAX_PRIME_IDX  ?  MPU_MAX_PRIME  :  0;
 
-  fn     = (long double) n;
-  flogn  = logl(n);
-  flog2n = logl(flogn);    /* Note distinction between log_2(n) and log^2(n) */
+  fn     = (double) n;
+  flogn  = log(fn);
+  flog2n = log(flogn);    /* Note distinction between log_2(n) and log^2(n) */
 
   /* Binary search on prime count lower.  Good but quite slow. */
   if (n < 15360) {
@@ -527,20 +527,20 @@ UV nth_prime_upper(UV n)
   /* Under RH, we could use Dusart 2018, Theorem 3.1.
    * It is better than the below starting at 230779190522.
    *
-   * long double klogk = fn*flogn, logklogk = logl(klogk);
-   * long double E = sqrt(klogk)*logklogk*logklogk/25.132741228718345907701147L;
-   * return inverse_li(n) + floorl(E);
+   * double klogk = fn*flogn, logklogk = log(klogk);
+   * double E = sqrt(klogk)*logklogk*logklogk/25.132741228718345907701147;
+   * return inverse_li(n) + floor(E);
    *
-   * Empirically, x > 46254833, return inverse_li(n) + floorl(E * 2.0/flogn);
+   * Empirically, x > 46254833, return inverse_li(n) + floor(E * 2.0/flogn);
    * e.g. 1e16 we get 1375558510 vs 1507803850527  3 orders better
    * about 10x slower though.
    * verified for x <= 1000000000 (1e9)
    */
 #if 0
   if (n > 46254833) {
-    long double klogk = fn*flogn, logklogk = logl(klogk);
-    long double E = sqrt(klogk)*logklogk*logklogk/25.132741228718345907701147L;
-    return ceill(lnv_inverse_li(n)) + floorl( E * 2.0/flogn );
+    double klogk = fn*flogn, logklogk = log(klogk);
+    double E = sqrt(klogk)*logklogk*logklogk/25.132741228718345907701147;
+    return ceillnv(lnv_inverse_li(n)) + floor( E * 2.0/flogn );
   }
 #endif
 
@@ -576,12 +576,12 @@ UV nth_prime_upper(UV n)
   upper = fn * ( flogn + flog2n - 1.0 + ((flog2n-c)/flogn)
                  - (flog2n*flog2n-6*flog2n+d)/(2*flogn*flogn) );
 
-  if (upper >= (long double)UV_MAX) {
+  if (upper >= (double)UV_MAX) {
     if (n <= MPU_MAX_PRIME_IDX) return MPU_MAX_PRIME;
     croak("nth_prime_upper(%"UVuf") overflow", n);
   }
 
-  return (UV) floorl(upper);
+  return (UV) floor(upper);
 }
 
 /* The nth prime will be greater than or equal to this number */
@@ -596,7 +596,7 @@ UV nth_prime_lower(UV n)
     return n == MPU_MAX_PRIME_IDX  ?  MPU_MAX_PRIME  :  0;
 
   fn     = (double) n;
-  flogn  = log(n);
+  flogn  = log(fn);
   flog2n = log(flogn);
 
   /* For small values, do a binary search on the inverse prime count */
@@ -614,7 +614,7 @@ UV nth_prime_lower(UV n)
   { /* Axler 2017 http://arxiv.org/pdf/1706.03651.pdf Corollary 1.4 */
     double b1 = (n < 56000000)  ?  11.200  :  11.50800000002;
     double lower = fn * (flogn + flog2n-1.0 + ((flog2n-2.00)/flogn) - ((flog2n*flog2n-6*flog2n+b1)/(2*flogn*flogn)));
-    plower = (UV) ceill(lower);
+    plower = (UV) ceil(lower);
   }
   return plower < MPU_MAX_PRIME ? plower : MPU_MAX_PRIME;
 }
@@ -728,8 +728,8 @@ UV nth_prime(UV n)
 /******************************************************************************/
 
 
-double ramanujan_axler(long double n, long double c, long double d) {
-  long double res, U, c1, c2, log2 = logl(2), logn = logl(n), loglogn = logl(logn);
+double ramanujan_axler(double n, double c, double d) {
+  double res, U, c1, c2, log2 = log(2), logn = log(n), loglogn = log(logn);
 
   c1 = 2*log2*log2 + log2 + c;
   c2 = log2*log2*log2 + 2*log2*log2 + d;
@@ -737,6 +737,6 @@ double ramanujan_axler(long double n, long double c, long double d) {
   U = (log2 * logn*loglogn*loglogn - c1*logn*loglogn + c2*logn - log2*log2*loglogn + log2*log2*log2 + log2*log2)
     / (logn*logn*logn*logn + logn*logn*logn*loglogn - logn*logn*logn*log2 - logn*logn*log2);
 
-  res = 2*n * (1.0L + log2/logn - (log2*loglogn - log2*log2 - log2) / (logn*logn) + U);
+  res = 2*n * (1.0 + log2/logn - (log2*loglogn - log2*log2 - log2) / (logn*logn) + U);
   return res;
 }

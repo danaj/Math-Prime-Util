@@ -12380,7 +12380,33 @@ sub RiemannR {
   return MPU_INFINITY if $x == MPU_INFINITY;
   croak "RiemannR: x must be > 0" if $x <= 0;
 
-  if ($Math::Prime::Util::_GMPfunc{"riemannr"}) {
+  # Convert BigRat before stringification would produce a fraction like 1/16.
+  $x = $x->as_float(_find_big_acc($x)) if ref($x) eq 'Math::BigRat';
+  my $use_gmp = ($Math::Prime::Util::_GMPfunc{"riemannr"} || 0) >= 41;
+
+  # For x < 1 the absolute terms of the Gram series sum to R(1/x)-1.
+  # Allow for cancellation and for the small final value.  Keep the
+  # caller's input and requested output accuracy separate from the work.
+  if ($x < 0.125) {
+    my $digits = ref($x) ? _find_big_acc($x)
+                         : Math::Prime::Util::_nvmantdigits() + 2;
+    local $Math::BigFloat::accuracy = undef;
+    local $Math::BigFloat::precision = undef;
+    my $b = _upgrade_to_float("$x");
+    my $places = 1 - length($b->mantissa()) - $b->exponent()->numify();
+    my $work = $digits + $places + 6;
+    my $r;
+    if ($use_gmp) {
+      $r = _upgrade_to_float(Math::Prime::Util::GMP::riemannr($b, $work));
+    } else {
+      require Math::Prime::Util::ZetaBigFloat;
+      $b->accuracy($work);
+      $r = Math::Prime::Util::ZetaBigFloat::RiemannR($b);
+    }
+    return ref($x) ? $r->bround($digits) : 0.0 + "$r";
+  }
+
+  if ($use_gmp) {
     my $r = _try_real_gmp_func(\&Math::Prime::Util::GMP::riemannr, 0.41, $x);
     return $r if defined $r;
   }
@@ -12392,7 +12418,7 @@ sub RiemannR {
 
   if (ref($x) =~ /^Math::Big/) {
     require Math::Prime::Util::ZetaBigFloat;
-    return Math::Prime::Util::ZetaBigFloat::RiemannR($x);
+    return Math::Prime::Util::ZetaBigFloat::RiemannR($x->copy);
   }
 
   my $sum = 0.0;
@@ -12417,7 +12443,7 @@ sub RiemannR {
       $part_term *= $flogx / $k;
       my $term = $part_term / ($k + $k * $zeta);
       $y = $term-$c; $t = $sum+$y; $c = ($t-$sum)-$y; $sum = $t;
-      last if $term < ($tol * $sum);
+      last if abs($term) < ($tol * abs($sum));
     }
   }
   return $sum;

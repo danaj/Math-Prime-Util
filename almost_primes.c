@@ -288,7 +288,7 @@ UV almost_prime_count_approx(uint32_t k, UV n) {
     uint32_t i, j;
     for (j = 0; j < k; j++) {
       uint32_t idx = k-1-j;
-      double v = (idx <= 20) ? nu[idx] : 0.1893475 * powl(2.0, -(double)k);
+      double v = (idx <= 20) ? nu[idx] : 0.1893475 * pow(2.0, -(double)k);
       for (i = 1; i <= j; i++)
         v = v * loglogx / i;
       sum += v;

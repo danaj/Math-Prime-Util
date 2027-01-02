@@ -1,6 +1,8 @@
 #ifndef MPU_PTYPES_H
 #define MPU_PTYPES_H
 
+#include <float.h>
+
 #ifdef _MSC_VER
  /* No stdint.h for MS C, but all the types can be defined.
   *
@@ -244,28 +246,37 @@ typedef __int8 int8_t;
   #endif
 #endif
 
+/* NV follows Perl.  Use double for estimates and LNV for calculations
+ * that need working precision across C calls.  The quadmath backend and
+ * the number of significant bits are independent choices. */
 #if defined(USE_QUADMATH)
-  typedef __float128   LNV;
-  #define LNV_ZERO     0.0Q
-  #define LNV_ONE      1.0Q
-  #define LNVCONST(x) ((__float128)x##Q)
-  #define loglnv(x)    logq(x)
-  #define explnv(x)    expq(x)
-  #define sqrtlnv(x)   sqrtq(x)
-  #define fabslnv(x)   fabsq(x)
+  #include <quadmath.h>
+  typedef __float128 LNV;
+  #define LNVCONST(x)  x##Q
+  #define LNV_MANT_DIG FLT128_MANT_DIG
   #define LNV_EPSILON  FLT128_EPSILON
-  #define LNV_IS_QUAD  1
 #else
-  typedef long double  LNV;
-  #define LNV_ZERO     0.0L
-  #define LNV_ONE      1.0L
-  #define LNVCONST(x) ((long double)x##L)
-  #define loglnv(x)    logl(x)
-  #define explnv(x)    expl(x)
-  #define sqrtlnv(x)   sqrtl(x)
-  #define fabslnv(x)   fabsl(x)
+  typedef long double LNV;
+  #define LNVCONST(x)  x##L
+  #define LNV_MANT_DIG LDBL_MANT_DIG
   #define LNV_EPSILON  LDBL_EPSILON
-  #define LNV_IS_QUAD  0
+#endif
+#define LNV_ZERO LNVCONST(0.0)
+#define LNV_ONE  LNVCONST(1.0)
+
+/* Scalar constants use the same format as STRTONV in xs_internal.h. */
+#if defined(USE_QUADMATH)
+  #define MPU_NVCONST(x) LNVCONST(x)
+  #define MPU_NV_DIG FLT128_DIG
+  #define MPU_NV_MAX FLT128_MAX
+#elif defined(USE_LONG_DOUBLE) && defined(HAS_LONG_DOUBLE)
+  #define MPU_NVCONST(x) LNVCONST(x)
+  #define MPU_NV_DIG LDBL_DIG
+  #define MPU_NV_MAX LDBL_MAX
+#else
+  #define MPU_NVCONST(x) x
+  #define MPU_NV_DIG DBL_DIG
+  #define MPU_NV_MAX DBL_MAX
 #endif
 
 #if (defined(__GNUC__) || defined(__clang__)) && __STDC_VERSION__ >= 199901L

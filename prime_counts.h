@@ -19,6 +19,6 @@ extern UV  nth_prime_lower(UV x);
 extern UV  nth_prime_approx(UV x);
 
 /* Used for Ramanujan prime bounds */
-extern double ramanujan_axler(long double n, long double c, long double d);
+extern double ramanujan_axler(double n, double c, double d);
 
 #endif

@@ -235,7 +235,7 @@ UV powerfree_part_sum(UV n, uint32_t k)
 
 UV nth_powerfree(UV n, uint32_t k)
 {
-  long double zm, estimate;
+  double zm, estimate;
   UV qk, count, diff, delta, thresh, i;
 
   if (k < 2) return 0;
@@ -250,9 +250,9 @@ UV nth_powerfree(UV n, uint32_t k)
   }
 
   /* Step 1:  Density ZM and expected value QK. */
-  zm = 1.0 + ld_riemann_zeta(k);
-  estimate = zm * (long double) n + 0.5L;
-  qk = (estimate >= (long double)UV_MAX) ? UV_MAX : (UV)estimate;
+  zm = 1.0 + (double)lnv_riemann_zeta(k);
+  estimate = zm * (double) n + 0.5;
+  qk = (estimate >= (double)UV_MAX) ? UV_MAX : (UV)estimate;
   thresh = (k <= 2) ? 200 : (k == 3) ? 60 : (k == 4) ? 2 : 1;
 
   for (i = 0; i < 10; i++) {
@@ -261,8 +261,8 @@ UV nth_powerfree(UV n, uint32_t k)
     diff = (count >= n) ? count-n : n-count;
     /* Step 3: Update estimate using expected density. */
     if (diff <= thresh || i == 9) break;
-    estimate = (long double)diff * zm;
-    delta = (estimate >= (long double)UV_MAX) ? UV_MAX : (UV)estimate;
+    estimate = (double)diff * zm;
+    delta = (estimate >= (double)UV_MAX) ? UV_MAX : (UV)estimate;
     if (count > n)  qk = (delta < qk) ? qk-delta : 1;
     else            qk = (delta <= UV_MAX-qk) ? qk+delta : UV_MAX;
   }

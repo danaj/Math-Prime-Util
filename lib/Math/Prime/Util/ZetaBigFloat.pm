@@ -199,8 +199,12 @@ my @_Riemann_Zeta_Table = (
   '0.0000000000000000000000000000000000000000000000000000013050608935997049053420588218513488929259862',
   '0.00000000000000000000000000000000000000000000000000000065253044679985245267102941092566788283203421',
 );
-# Convert to BigFloat objects.
-@_Riemann_Zeta_Table = map { Math::BigFloat->new($_) } @_Riemann_Zeta_Table;
+# Preserve all 44 significant digits regardless of the caller's settings.
+{
+  local $Math::BigFloat::accuracy;
+  local $Math::BigFloat::precision;
+  @_Riemann_Zeta_Table = map { Math::BigFloat->new($_) } @_Riemann_Zeta_Table;
+}
 # for k = 1 .. n :  (1 / (zeta(k+1) * k + k)
 # Makes RiemannR run about twice as fast.
 my @_Riemann_Zeta_Premult;
@@ -453,37 +457,36 @@ sub RiemannR {
     my ($flogx, $part_term, $fone, $bigk)
     = (log($x), Math::BigFloat->bone, Math::BigFloat->bone, Math::BigInt->bone);
 
-    if ($_Riemann_Zeta_premult_accuracy < $xdigits) {
+    # A later call can extend the cache.  Keep all entries at one precision.
+    if ($_Riemann_Zeta_premult_accuracy != $xdigits) {
       @_Riemann_Zeta_Premult = ();
       $_Riemann_Zeta_premult_accuracy = $xdigits;
     }
 
+    # Adding 1 to the 44-digit zeta(k+1)-1 gives at least 45 digits.
+    # For k >= 2 the correction is below 2^-k, so its leading zeros
+    # give more usable digits.  3.322 rounds log2(10) upward.
+    my $table_from = 3.322 * ($xdigits - 45);
+    my $unit_from  = 3.322 * $xdigits + 1;
     $sum += 1;
 
-    for my $k (1 .. 10000) {
+    for (my $k = 1; ; $k++) {
       my $zeta_term = $_Riemann_Zeta_Premult[$k-1];
       if (!defined $zeta_term) {
-        my $zeta = ($xdigits > 44) ? undef : $_Riemann_Zeta_Table[$k-1];
-        if (!defined $zeta) {
-          my $kz = $fone->copy->badd($bigk);  # kz is k+1
-          if (($k+1) >= 100 && $xdigits <= 40) {
-            # For this accuracy level, two terms are more than enough.  Also,
-            # we should be able to miss the Math::BigFloat accuracy bug.  If we
-            # try to do this for higher accuracy, things will go very bad.
-            $zeta = Math::BigFloat->new(3)->bpow(-$kz)
-                  + Math::BigFloat->new(2)->bpow(-$kz);
-          } else {
-            $zeta = Math::Prime::Util::ZetaBigFloat::RiemannZeta( $kz );
-          }
+        if ($k >= $unit_from) {
+          $zeta_term = $fone / $bigk;
+        } else {
+          my $zeta = ($k < $table_from) ? undef : $_Riemann_Zeta_Table[$k-1];
+          $zeta = RiemannZeta($fone->copy->badd($bigk)) unless defined $zeta;
+          $zeta_term = $fone / ($zeta * $bigk + $bigk);
         }
-        $zeta_term = $fone / ($zeta * $bigk + $bigk);
         $_Riemann_Zeta_Premult[$k-1] = $zeta_term if defined $_Riemann_Zeta_Table[$k-1];
       }
       $part_term *= $flogx / $bigk;
       my $term = $part_term * $zeta_term;
       $sum += $term;
       #warn "k = $k  term = $term  sum = $sum\n";
-      last if $term < ($tol*$sum);
+      last if abs($term) < ($tol*abs($sum));
       $bigk->binc;
     }
 

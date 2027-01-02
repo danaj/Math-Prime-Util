@@ -102,9 +102,8 @@
  * Any mistakes here are mine.  This code has not been rigorously verified.
  * Alternates: Navas-Palencia, Boost, MPFR, Pari/GP, Arb.
  *
- * We are trying to get close to maximum precision for all x with double, long
- * double, and quadmath.  Hence the rational Chebyshev approximations should
- * not be used with quadmath (unless they are are modified).
+ * The rational Chebyshev approximations have limited precision.  Choose
+ * the series for wider formats, including binary128 long double.
  *
  * Performance, i7-6700HQ, 2.6GHz, 1e-9 to 1000 step 0.001
  * range x > 0:
@@ -260,29 +259,25 @@ static LNV _ei_series_divergent(LNV const x) {
   return explnv(x-loglnv(x)) * SUM_FINAL(sum);
 }
 
-static LNV _Ei(LNV x) {
-  bool nv_is_quad = LNV_IS_QUAD;  /* make C2X happy */
+LNV Ei(LNV x) {
+  bool high_precision = LNV_MANT_DIG > 64;
   if (x == 0) croak("Invalid input to ExponentialIntegral:  x must be != 0");
   /* Protect against messed up rounding modes */
   if (x >=  12000) return INFINITY;
   if (x <= -12000) return 0;
 
   if (x < 0) {
-    if (x >= -1.0 && !nv_is_quad)  return _ei_chebyshev_neg(x);
+    if (x >= -1.0 && !high_precision)  return _ei_chebyshev_neg(x);
     else if (x < -0.80)            return -_eintv_laguerre_series(1, -x);
     else                           return _ei_series_convergent(x);
   } else {
     if (x < (-2 * loglnv(LNV_EPSILON)))         return _ei_series_convergent(x);
-    if (x >= 24 && (!nv_is_quad || x <= 43.2))  return _ei_chebyshev_pos24(x);
+    if (x >= 24 && (!high_precision || x <= 43.2))  return _ei_chebyshev_pos24(x);
     else                                        return _ei_series_divergent(x);
   }
 }
 
-NV Ei(NV x) {
-  return (NV) _Ei((LNV)x);
-}
-
-static LNV _Li(LNV x) {
+LNV Li(LNV x) {
   if (x == 0) return 0;
   if (x == 1) return -INFINITY;
   if (x == 2) return li2;
@@ -290,7 +285,7 @@ static LNV _Li(LNV x) {
 
   /* Ramanujan's series overflows for large x.  Ei(log(x)) uses a scaled
    * asymptotic expansion that retains finite results near the type limit. */
-  if (x > LNVCONST(1e16)) return _Ei(loglnv(x));
+  if (x > LNVCONST(1e16)) return Ei(loglnv(x));
 
   /* Calculate directly using Ramanujan's series. */
   if (x > 1) {
@@ -314,21 +309,11 @@ static LNV _Li(LNV x) {
     return euler_mascheroni + loglnv(logx) + sqrtlnv(x) * sum;
   }
 
-  return _Ei(loglnv(x));
-}
-
-NV Li(NV x) {
-  return (NV) _Li((LNV)x);
+  return Ei(loglnv(x));
 }
 
 LNV lnv_inverse_li(LNV lx) {
-#if LNV_IS_QUAD
-  const LNV limit = FLT128_MAX;
-#elif defined(HAS_LDBL_FUNCS)
-  const LNV limit = LDBL_MAX;
-#else
-  const LNV limit = DBL_MAX;
-#endif
+  const LNV limit = LNV_MATH_MAX;
   int i;
   LNV t, term, old_term = 0;
   /* Initial estimate */
@@ -339,14 +324,14 @@ LNV lnv_inverse_li(LNV lx) {
     /* The estimate can overflow even if the answer fits. */
     if (lx >= limit/factor) {
       t = limit;
-      if (lx > _Li(t)) return INFINITY;
+      if (lx > Li(t)) return INFINITY;
     } else {
       t = lx * factor;
     }
   }
   /* Iterate Halley's method until error grows. */
   for (i = 0; i < 4; i++) {
-    LNV dn = _Li(t) - lx;
+    LNV dn = Li(t) - lx;
     term = dn*loglnv(t) / (1 + (dn/t)/2);
     if (i > 0 && fabslnv(term) >= fabslnv(old_term)) break;
     old_term = term;
@@ -400,38 +385,34 @@ static UV inverse_li_fixed(UV k, UV x) {
  * adjacent Li values are distinguishable, one can round across x. */
 UV checked_inverse_li(UV x) {
   LNV t, lx = (LNV) x;
-#if LNV_IS_QUAD || defined(HAS_LDBL_FUNCS)
-  LNV guard = 64 * LNV_EPSILON * lx;
-#else
-  LNV guard = 64 * DBL_EPSILON * lx;
-#endif
+  LNV guard = 64 * LNV_MATH_EPSILON * lx;
   UV r;
 
   if (x <= 2) return x + (x > 0);
   t = lnv_inverse_li(lx);
   r = 1 + (UV)t;
-  if (_Li((LNV)(r-1)) < lx - guard && _Li((LNV)r) > lx + guard) return r;
+  if (Li((LNV)(r-1)) < lx - guard && Li((LNV)r) > lx + guard) return r;
 #if HAVE_UINT128 && BITS_PER_WORD == 64
   if (r < (UVCONST(1) << 45))
-    return inverse_li_fixed((UV)(t + 0.5L), x);
+    return inverse_li_fixed((UV)(t + 0.5), x);
 #endif
   return 0;
 }
 
-static long double ld_inverse_R(long double lx) {
+static LNV lnv_inverse_R(LNV lx) {
   int i;
-  long double t, dn, term, old_term = 0;
+  LNV t, dn, term, old_term = 0;
 
   /* Rough estimate */
   if (lx <= 3.5) {
     t = lx + 2.24*(lx-1)/2;
   } else {
-    t = lx * logl(lx);
+    t = lx * loglnv(lx);
     if      (lx <   50) { t *= 1.2; }
     else if (lx < 1000) { t *= 1.15; }
     else {   /* use inverse Li (one iteration) for first inverse R approx */
-      dn = _Li(t) - lx;
-      term = dn * logl(t) / (1.0L + dn/(2*t));
+      dn = Li(t) - lx;
+      term = dn * loglnv(t) / (1.0 + dn/(2*t));
       t -= term;
     }
   }
@@ -439,17 +420,17 @@ static long double ld_inverse_R(long double lx) {
   for (i = 0; i < 100; i++) {
     dn = RiemannR(t, 1e-12) - lx;
 #if 1  /* Use f(t) = li(t) for derivatives */
-    term = dn * logl(t) / (1.0L + dn/(2*t));
+    term = dn * loglnv(t) / (1.0 + dn/(2*t));
 #else  /* Use f(t) = li(t) - li(sqrt(t))/2 for derivatives */
-    long double logt = logl(t);
-    long double sqrtt = sqrtl(t);
-    long double FA = 2 * sqrtt * logt;
-    long double FB = 2 * sqrtt - 1;
-    long double ifz = FA / FB;
-    long double iffz = (logt - 2*FB) / (2 * sqrtt * FA * FA * FA * FA);
-    term = dn * ifz * (1.0L - dn * iffz);
+    LNV logt = loglnv(t);
+    LNV sqrtt = sqrtlnv(t);
+    LNV FA = 2 * sqrtt * logt;
+    LNV FB = 2 * sqrtt - 1;
+    LNV ifz = FA / FB;
+    LNV iffz = (logt - 2*FB) / (2 * sqrtt * FA * FA * FA * FA);
+    term = dn * ifz * (1.0 - dn * iffz);
 #endif
-    if (i > 0 && fabsl(term) >= fabsl(old_term)) { t -= term/4; break; }
+    if (i > 0 && fabslnv(term) >= fabslnv(old_term)) { t -= term/4; break; }
     old_term = term;
     t -= term;
   }
@@ -457,73 +438,131 @@ static long double ld_inverse_R(long double lx) {
 }
 
 UV inverse_R(UV x) {
-  long double r;
+  LNV r;
   if (x < 2) return x + (x > 0);
-  r = ceill( ld_inverse_R( (long double) x) );
-  return (r >= (long double)UV_MAX) ? UV_MAX : (UV)r;
+  r = ceillnv(lnv_inverse_R((LNV)x));
+  return (r >= (LNV)UV_MAX) ? UV_MAX : (UV)r;
 }
 
 
-/*
- * Storing the first 10-20 Zeta values makes sense.  Past that it is purely
- * to avoid making the call to generate them ourselves.  We could cache the
- * calculated values. These all have 1 subtracted from them.  */
-static const long double riemann_zeta_table[] = {
-  0.6449340668482264364724151666460251892L,  /* zeta(2) */
-  0.2020569031595942853997381615114499908L,
-  0.0823232337111381915160036965411679028L,
-  0.0369277551433699263313654864570341681L,
-  0.0173430619844491397145179297909205279L,
-  0.0083492773819228268397975498497967596L,
-  0.0040773561979443393786852385086524653L,
-  0.0020083928260822144178527692324120605L,
-  0.0009945751278180853371459589003190170L,
-  0.0004941886041194645587022825264699365L,
-  0.0002460865533080482986379980477396710L,
-  0.0001227133475784891467518365263573957L,
-  0.0000612481350587048292585451051353337L,
-  0.0000305882363070204935517285106450626L,
-  0.0000152822594086518717325714876367220L,
-  0.0000076371976378997622736002935630292L,  /* zeta(17)  Past here all we're */
-  0.0000038172932649998398564616446219397L,  /* zeta(18)  getting is speed.   */
-  0.0000019082127165539389256569577951013L,
-  0.0000009539620338727961131520386834493L,
-  0.0000004769329867878064631167196043730L,
-  0.0000002384505027277329900036481867530L,
-  0.0000001192199259653110730677887188823L,
-  0.0000000596081890512594796124402079358L,
-  0.0000000298035035146522801860637050694L,
-  0.0000000149015548283650412346585066307L,
-  0.0000000074507117898354294919810041706L,
-  0.0000000037253340247884570548192040184L,
-  0.0000000018626597235130490064039099454L,
-  0.0000000009313274324196681828717647350L,
-  0.0000000004656629065033784072989233251L,
-  0.0000000002328311833676505492001455976L,
-  0.0000000001164155017270051977592973835L,
-  0.0000000000582077208790270088924368599L,
-  0.0000000000291038504449709968692942523L,
-  0.0000000000145519218910419842359296322L,
-  0.0000000000072759598350574810145208690L,
-  0.0000000000036379795473786511902372363L,
-  0.0000000000018189896503070659475848321L,
-  0.0000000000009094947840263889282533118L,
-  0.0000000000004547473783042154026799112L,
-  0.0000000000002273736845824652515226821L,
-  0.0000000000001136868407680227849349105L,
-  0.0000000000000568434198762758560927718L,
-  0.0000000000000284217097688930185545507L,
-  0.0000000000000142108548280316067698343L,
-  0.00000000000000710542739521085271287735L,
-  0.00000000000000355271369133711367329847L,
-  0.00000000000000177635684357912032747335L,
-  0.000000000000000888178421093081590309609L,
-  0.000000000000000444089210314381336419777L,
-  0.000000000000000222044605079804198399932L,
-  0.000000000000000111022302514106613372055L,
-  0.0000000000000000555111512484548124372374L,
-  0.0000000000000000277555756213612417258163L,
-  0.0000000000000000138777878097252327628391L,
+/* zeta(k+1) - 1 for the Gram series.  The values in ZetaBigFloat.pm
+ * rounded to 38 significant digits cover up through binary128. */
+static const LNV riemann_zeta_table[] = {
+  LNVCONST(6.4493406684822643647241516664602518922e-1),  /* zeta(2) - 1 */
+  LNVCONST(2.0205690315959428539973816151144999076e-1),
+  LNVCONST(8.2323233711138191516003696541167902775e-2),
+  LNVCONST(3.6927755143369926331365486457034168057e-2),
+  LNVCONST(1.7343061984449139714517929790920527902e-2),
+  LNVCONST(8.3492773819228268397975498497967595999e-3),
+  LNVCONST(4.0773561979443393786852385086524652590e-3),
+  LNVCONST(2.0083928260822144178527692324120604856e-3),
+  LNVCONST(9.9457512781808533714595890031901700602e-4),
+  LNVCONST(4.9418860411946455870228252646993646861e-4),
+  LNVCONST(2.4608655330804829863799804773967096042e-4),
+  LNVCONST(1.2271334757848914675183652635739571428e-4),
+  LNVCONST(6.1248135058704829258545105135333747482e-5),
+  LNVCONST(3.0588236307020493551728510645062587628e-5),
+  LNVCONST(1.5282259408651871732571487636722023237e-5),
+  LNVCONST(7.6371976378997622736002935630292130882e-6),
+  LNVCONST(3.8172932649998398564616446219397304547e-6),
+  LNVCONST(1.9082127165539389256569577951013532586e-6),
+  LNVCONST(9.5396203387279611315203868344934594379e-7),
+  LNVCONST(4.7693298678780646311671960437304596645e-7),
+  LNVCONST(2.3845050272773299000364818675299493504e-7),
+  LNVCONST(1.1921992596531107306778871888232638725e-7),
+  LNVCONST(5.9608189051259479612440207935801227504e-8),
+  LNVCONST(2.9803503514652280186063705069366011845e-8),
+  LNVCONST(1.4901554828365041234658506630698628865e-8),
+  LNVCONST(7.4507117898354294919810041706041194547e-9),
+  LNVCONST(3.7253340247884570548192040184024232329e-9),
+  LNVCONST(1.8626597235130490064039099454169480617e-9),
+  LNVCONST(9.3132743241966818287176473502121981357e-10),
+  LNVCONST(4.6566290650337840729892332512200710627e-10),
+  LNVCONST(2.3283118336765054920014559759404950248e-10),
+  LNVCONST(1.1641550172700519775929738354563095165e-10),
+  LNVCONST(5.8207720879027008892436859891063054173e-11),
+  LNVCONST(2.9103850444970996869294252278840464107e-11),
+  LNVCONST(1.4551921891041984235929632245318420984e-11),
+  LNVCONST(7.2759598350574810145208690123380592649e-12),
+  LNVCONST(3.6379795473786511902372363558732735126e-12),
+  LNVCONST(1.8189896503070659475848321007300850306e-12),
+  LNVCONST(9.0949478402638892825331183869490875386e-13),
+  LNVCONST(4.5474737830421540267991120294885703390e-13),
+  LNVCONST(2.2737368458246525152268215779786912138e-13),
+  LNVCONST(1.1368684076802278493491048380259064374e-13),
+  LNVCONST(5.6843419876275856092771829675240685531e-14),
+  LNVCONST(2.8421709768893018554550737049426620744e-14),
+  LNVCONST(1.4210854828031606769834307141739537679e-14),
+  LNVCONST(7.1054273952108527128773544799568000227e-15),
+  LNVCONST(3.5527136913371136732984695340593429921e-15),
+  LNVCONST(1.7763568435791203274733490144002795702e-15),
+  LNVCONST(8.8817842109308159030960913863913863256e-16),
+  LNVCONST(4.4408921031438133641977709402681213365e-16),
+  LNVCONST(2.2204460507980419839993200942046539642e-16),
+  LNVCONST(1.1102230251410661337205445699213827025e-16),
+  LNVCONST(5.5511151248454812437237365905094302817e-17),
+  LNVCONST(2.7755575621361241725816324538540697690e-17),
+  LNVCONST(1.3877787809725232762839094906500221908e-17),
+  LNVCONST(6.9388939045441536974460853262498092748e-18),
+  LNVCONST(3.4694469521659226247442714961093346220e-18),
+  LNVCONST(1.7347234760475765720489729699375959075e-18),
+  LNVCONST(8.6736173801199337283420550673429514879e-19),
+  LNVCONST(4.3368086900206504874970235659062413613e-19),
+  LNVCONST(2.1684043449972197850139101683209845762e-19),
+  LNVCONST(1.0842021724942414063012711165461382589e-19),
+  LNVCONST(5.4210108624566454109187004043886337151e-20),
+  LNVCONST(2.7105054312234688319546213119497764319e-20),
+#if LNV_MANT_DIG > 64
+  LNVCONST(1.3552527156101164581485233996826928329e-20),  /* zeta(66) - 1 */
+  LNVCONST(6.7762635780451890979952987415566862060e-21),
+  LNVCONST(3.3881317890207968180857031004508368340e-21),
+  LNVCONST(1.6940658945097991654064927471248619403e-21),
+  LNVCONST(8.4703294725469983482469926091821675223e-22),
+  LNVCONST(4.2351647362728333478622704833579344088e-22),
+  LNVCONST(2.1175823681361947318442094398180025869e-22),
+  LNVCONST(1.0587911840680233852265001539238398471e-22),
+  LNVCONST(5.2939559203398703238139123029185055866e-23),
+  LNVCONST(2.6469779601698529611341166842038715593e-23),
+  LNVCONST(1.3234889800848990803094510250944989684e-23),
+  LNVCONST(6.6174449004244040673552453323082200147e-24),
+  LNVCONST(3.3087224502121715889469563843144048093e-24),
+  LNVCONST(1.6543612251060756462299236771810488298e-24),
+  LNVCONST(8.2718061255303444036711056167440724040e-25),
+  LNVCONST(4.1359030627651609260093824555081412853e-25),
+  LNVCONST(2.0679515313825767043959679193468950443e-25),
+  LNVCONST(1.0339757656912870993284095591745860911e-25),
+  LNVCONST(5.1698788284564313204101332166355512894e-26),
+  LNVCONST(2.5849394142282142681277617708450222269e-26),
+  LNVCONST(1.2924697071141066700381126118331865309e-26),
+  LNVCONST(6.4623485355705318034380021611221670660e-27),
+  LNVCONST(3.2311742677852653861348141180266574174e-27),
+  LNVCONST(1.6155871338926325212060114057052272721e-27),
+  LNVCONST(8.0779356694631620331587381863408997399e-28),
+  LNVCONST(4.0389678347315808256222628129858130379e-28),
+  LNVCONST(2.0194839173657903491587626465673047519e-28),
+  LNVCONST(1.0097419586828951533619250700091044145e-28),
+  LNVCONST(5.0487097934144756960847711725486604361e-29),
+  LNVCONST(2.5243548967072378244674341937966175648e-29),
+  LNVCONST(1.2621774483536189043753999660777148711e-29),
+  LNVCONST(6.3108872417680944956826093943332037501e-30),
+  LNVCONST(3.1554436208840472391098412184847972814e-30),
+  LNVCONST(1.5777218104420236166444327830159601782e-30),
+  LNVCONST(7.8886090522101180735205378276604136879e-31),
+  LNVCONST(3.9443045261050590335263935513575963608e-31),
+  LNVCONST(1.9721522630525295156852383215213909988e-31),
+  LNVCONST(9.8607613152626475748329967604159218378e-32),
+  LNVCONST(4.9303806576313237862187667644776975622e-32),
+  LNVCONST(2.4651903288156618927101395103287812528e-32),
+  LNVCONST(1.2325951644078309462219884645277065146e-32),
+  LNVCONST(6.1629758220391547306663380205162648609e-33),
+  LNVCONST(3.0814879110195773651853009095507130250e-33),
+  LNVCONST(1.5407439555097886825433610878728841686e-33),
+  LNVCONST(7.7037197775489434125525075496895150086e-34),
+  LNVCONST(3.8518598887744717062214878116197893873e-34),
+  LNVCONST(1.9259299443872358530924885847349054450e-34),
+  LNVCONST(9.6296497219361792654015918534245633718e-35),
+  LNVCONST(4.8148248609680896326805122366289604788e-35),
+#endif
 };
 #define NPRECALC_ZETA (sizeof(riemann_zeta_table)/sizeof(riemann_zeta_table[0]))
 
@@ -533,48 +572,52 @@ static const long double riemann_zeta_table[] = {
  * The Cephes zeta function uses a series (2k)!/B_2k which converges rapidly
  * and has a very wide range of values.  We use it here for some values.
  *
- * Note: Calculations here are done on long doubles and we try to generate as
- *       much accuracy as possible.  They will get returned to Perl as an NV,
- *       which is typically a 64-bit double with 15 digits.
- *
- * For values 0.5 to 5, this code uses the rational Chebyshev approximation
- * from Cody and Thacher.  This method is extraordinarily fast and very
- * accurate over its range (slightly better than Cephes for most values).  If
- * we had quad floats, we could use the 9-term polynomial.
+ * For 0.5 to 5 use Cody and Thacher's rational Chebyshev approximation.
+ * Its coefficients give about 20 digits, even with a wider working type.
  */
-long double ld_riemann_zeta(long double x) {
+LNV lnv_riemann_zeta(LNV x) {
   int i;
 
   if (x < 0)  croak("Invalid input to RiemannZeta:  x must be >= 0");
   if (x == 1) return INFINITY;
 
-  if (x >= 2 && x < 2 + (long double)NPRECALC_ZETA && x == floorl(x))
+  if (x >= 2 && x < 2 + (LNV)NPRECALC_ZETA && x == floorlnv(x))
     return riemann_zeta_table[(size_t)x-2];
 
   /* Cody / Thacher rational Chebyshev approximation for small values */
   if (x >= 0.5 && x <= 5.0) {
-    static const long double C8p[9] = { 1.287168121482446392809e10L,
-                                        1.375396932037025111825e10L,
-                                        5.106655918364406103683e09L,
-                                        8.561471002433314862469e08L,
-                                        7.483618124380232984824e07L,
-                                        4.860106585461882511535e06L,
-                                        2.739574990221406087728e05L,
-                                        4.631710843183427123061e03L,
-                                        5.787581004096660659109e01L };
-    static const long double C8q[9] = { 2.574336242964846244667e10L,
-                                        5.938165648679590160003e09L,
-                                        9.006330373261233439089e08L,
-                                        8.042536634283289888587e07L,
-                                        5.609711759541920062814e06L,
-                                        2.247431202899137523543e05L,
-                                        7.574578909341537560115e03L,
-                                       -2.373835781373772623086e01L,
-                                        1.000000000000000000000L    };
-    long double sumn = C8p[0]+x*(C8p[1]+x*(C8p[2]+x*(C8p[3]+x*(C8p[4]+x*(C8p[5]+x*(C8p[6]+x*(C8p[7]+x*C8p[8])))))));
-    long double sumd = C8q[0]+x*(C8q[1]+x*(C8q[2]+x*(C8q[3]+x*(C8q[4]+x*(C8q[5]+x*(C8q[6]+x*(C8q[7]+x*C8q[8])))))));
-    long double sum = (sumn - (x-1)*sumd) / ((x-1)*sumd);
-    return sum;
+    static const LNV C8p[9] = {
+      LNVCONST(1.287168121482446392809e10),
+      LNVCONST(1.375396932037025111825e10),
+      LNVCONST(5.106655918364406103683e09),
+      LNVCONST(8.561471002433314862469e08),
+      LNVCONST(7.483618124380232984824e07),
+      LNVCONST(4.860106585461882511535e06),
+      LNVCONST(2.739574990221406087728e05),
+      LNVCONST(4.631710843183427123061e03),
+      LNVCONST(5.787581004096660659109e01)
+    };
+    static const LNV C8q[9] = {
+      LNVCONST(2.574336242964846244667e10),
+      LNVCONST(5.938165648679590160003e09),
+      LNVCONST(9.006330373261233439089e08),
+      LNVCONST(8.042536634283289888587e07),
+      LNVCONST(5.609711759541920062814e06),
+      LNVCONST(2.247431202899137523543e05),
+      LNVCONST(7.574578909341537560115e03),
+      -LNVCONST(2.373835781373772623086e01),
+      LNVCONST(1.000000000000000000000)
+    };
+    LNV d = x - 1, sumn = C8p[8], sumd = C8q[8];
+    /* At the pole the first omitted term in the Laurent expansion
+     * contributes only O(d^2) relative error. */
+    if (d*d < LNV_EPSILON)
+      return LNV_ONE/d + (euler_mascheroni - 1);
+    for (i = 7; i >= 0; i--) {
+      sumn = C8p[i] + x*sumn;
+      sumd = C8q[i] + x*sumd;
+    }
+    return (sumn - d*sumd) / (d*sumd);
   }
 
   if (x > 17000.0)
@@ -585,13 +628,13 @@ long double ld_riemann_zeta(long double x) {
     SUM_INIT(sum);
     /* Simple defining series, works well. */
     for (i = 5; i <= 1000000; i++) {
-      long double term = powl(i, -x);
+      LNV term = powlnv(i, -x);
       SUM_ADD(sum, term);
-      if (term < LDBL_EPSILON*SUM_FINAL(sum)) break;
+      if (term < LNV_EPSILON*SUM_FINAL(sum)) break;
     }
-    SUM_ADD(sum, powl(4, -x) );
-    SUM_ADD(sum, powl(3, -x) );
-    SUM_ADD(sum, powl(2, -x) );
+    SUM_ADD(sum, powlnv(4, -x) );
+    SUM_ADD(sum, powlnv(3, -x) );
+    SUM_ADD(sum, powlnv(2, -x) );
     return SUM_FINAL(sum);
   }
 #endif
@@ -604,40 +647,40 @@ long double ld_riemann_zeta(long double x) {
      *   use bignum;
      *   say +(factorial(2*$_)/bernreal(2*$_))->bround(38) for 1..13;
      */
-    static const long double A[] = {
-      12.0L,
-     -720.0L,
-      30240.0L,
-     -1209600.0L,
-      47900160.0L,
-     -1892437580.3183791606367583212735166425L,
-      74724249600.0L,
-     -2950130727918.1642244954382084600497650L,
-      116467828143500.67248729113000661089201L,
-     -4597978722407472.6105457273596737891656L,
-      181521054019435467.73425331153534235290L,
-     -7166165256175667011.3346447367083352775L,
-      282908877253042996618.18640556532523927L,
+    static const LNV A[] = {
+      12.0,
+     -720.0,
+      30240.0,
+     -1209600.0,
+      47900160.0,
+     -LNVCONST(1892437580.3183791606367583212735166425),
+      LNVCONST(74724249600.0),
+     -LNVCONST(2950130727918.1642244954382084600497650),
+      LNVCONST(116467828143500.67248729113000661089201),
+     -LNVCONST(4597978722407472.6105457273596737891656),
+      LNVCONST(181521054019435467.73425331153534235290),
+     -LNVCONST(7166165256175667011.3346447367083352775),
+      LNVCONST(282908877253042996618.18640556532523927),
     };
-    long double a, b, s, t;
-    const long double w = 10.0;
+    LNV a, b, s, t;
+    const LNV w = 10.0;
     s = 0.0;
     b = 0.0;
     for (i = 2; i < 11; i++) {
-      b = powl( i, -x );
+      b = powlnv( i, -x );
       s += b;
-      if (fabsl(b) < fabsl(LDBL_EPSILON * s))
+      if (fabslnv(b) < fabslnv(LNV_EPSILON * s))
         return s;
     }
     s = s + b*w/(x-1.0) - 0.5 * b;
     a = 1.0;
     for (i = 0; i < 13; i++) {
-      long double k = 2*i;
+      LNV k = 2*i;
       a *= x + k;
       b /= w;
       t = a*b/A[i];
       s = s + t;
-      if (fabsl(t) < fabsl(LDBL_EPSILON * s))
+      if (fabslnv(t) < fabslnv(LNV_EPSILON * s))
         break;
       a *= x + k + 1.0;
       b /= w;
@@ -646,26 +689,26 @@ long double ld_riemann_zeta(long double x) {
   }
 }
 
-long double RiemannR(long double x, long double eps) {
-  long double part_term, term, flogx, ki, old_sum;
+LNV RiemannR(LNV x, LNV eps) {
+  LNV part_term, term, flogx, ki, old_sum;
   unsigned int k;
   SUM_INIT(sum);
 
   if (x <= 0) croak("Invalid input to RiemannR:  x must be > 0");
-  if (eps < LDBL_EPSILON) eps = LDBL_EPSILON;
+  if (eps < LNV_EPSILON) eps = LNV_EPSILON;
 
   if (x > 1e19) {
     const signed char* amob = range_moebius(0, 100);
-    SUM_ADD(sum, _Li(x));
+    SUM_ADD(sum, Li(x));
     for (k = 2; k <= 100; k++) {
       if (amob[k] == 0) continue;
-      ki = 1.0L / (long double) k;
-      part_term = powl(x,ki);
-      if (part_term > LDBL_MAX) {
+      ki = LNV_ONE / k;
+      part_term = powlnv(x,ki);
+      if (part_term > LNV_MATH_MAX) {
         Safefree(amob);
         return INFINITY;
       }
-      term = amob[k] * ki * _Li(part_term);
+      term = amob[k] * ki * Li(part_term);
       old_sum = SUM_FINAL(sum);
       SUM_ADD(sum, term);
       if (fabslnv(SUM_FINAL(sum) - old_sum) <= eps) break;
@@ -675,16 +718,19 @@ long double RiemannR(long double x, long double eps) {
   }
 
   SUM_ADD(sum, 1.0);
-  flogx = logl(x);
+  flogx = loglnv(x);
   part_term = 1;
 
   for (k = 1; k <= 10000; k++) {
-    ki = (k-1 < NPRECALC_ZETA) ? riemann_zeta_table[k-1] : ld_riemann_zeta(k+1);
+    /* For k > p significant bits, zeta(k+1)-1 <= (1+2/k) / 2^(k+1)
+     * is too small to affect k + k*ki in round-to-nearest arithmetic. */
+    ki = (k > LNV_MANT_DIG) ? LNV_ZERO
+       : (k-1 < NPRECALC_ZETA) ? riemann_zeta_table[k-1]
+       : lnv_riemann_zeta(k+1);
     part_term *= flogx / k;
     term = part_term / (k + k * ki);
     old_sum = SUM_FINAL(sum);
     SUM_ADD(sum, term);
-    /* printf("R %5d after adding %.18Lg, sum = %.19Lg (%Lg)\n", k, term, sum, fabsl(sum-old_sum)); */
     if (fabslnv(SUM_FINAL(sum) - old_sum) <= eps) break;
   }
 
@@ -730,7 +776,7 @@ static LNV _lambertw_puiseux(LNV x, bool direct)
   u = -LNV_ONE/3 + p*u;
   u = p*(1 + p*u);
 
-#if LNV_IS_QUAD
+#if LNV_MANT_DIG > DBL_MANT_DIG
   if (direct) {
     /* Solve z = (u-1)*exp(u)+1 in u.  Sum the integral of t*exp(t)
      * from 0 to u to avoid subtracting nearly equal values. */
@@ -750,46 +796,46 @@ static LNV _lambertw_puiseux(LNV x, bool direct)
   return u-1;
 }
 
-static long double _lambertw_approx(long double x) {
-  long double w, k1, k2, k3;
+static double _lambertw_approx(double x) {
+  double w, k1, k2, k3;
 
   if (x > -0.14 && x < 0.085) {
     /* Around zero.  See Fukushima (2013) section 2.6. */
-    w = (1.0L + (-1.0L + (3.0L/2.0L + (-8.0L/3.0L + (125.0L/24.0L + (-54.0L/5.0L + (16807.0L/720.0L + (-16384.0L/315.0L + 531441.0L/4480.0L
+    w = (1.0 + (-1.0 + (3.0/2.0 + (-8.0/3.0 + (125.0/24.0 + (-54.0/5.0 + (16807.0/720.0 + (-16384.0/315.0 + 531441.0/4480.0
         * x) * x) * x) * x) * x) * x) * x) * x) * x;
 
   } else if (x < 1) {
     /* This and the rest from Vazquez-Leal et al. (2019). */
-    k1 = sqrtl(1.0L + 2.7182818284590452353603L * x);
-    k2 = 0.33333333333333333333333L + 0.70710678118654752440084L / k1 - 0.058925565098878960366737L * k1 +
-         (x + 0.36787944117144L) * (0.050248489761611L + (0.11138904851051 + 0.040744556245195L * x) * x)
+    k1 = sqrt(1.0 + 2.7182818284590452353603 * x);
+    k2 = 0.33333333333333333333333 + 0.70710678118654752440084 / k1 - 0.058925565098878960366737 * k1 +
+         (x + 0.36787944117144) * (0.050248489761611 + (0.11138904851051 + 0.040744556245195 * x) * x)
          /
-         (1.0L + (2.7090878606183L + (1.5510922597820L + 0.095477712183841L * x) * x) * x);
+         (1.0 + (2.7090878606183 + (1.5510922597820 + 0.095477712183841 * x) * x) * x);
     w = -(k2-1)/k2;
 
   } else if (x < 40) {
-    k1 = 1.0L + (5.950065500550155L + (13.96586471370701L + (10.52192021050505L + (3.065294254265870L + 0.1204576876518760L * x) * x) * x) * x) * x;
-    w = 0.1600049638651493L * logl(k1);
+    k1 = 1.0 + (5.950065500550155 + (13.96586471370701 + (10.52192021050505 + (3.065294254265870 + 0.1204576876518760 * x) * x) * x) * x) * x;
+    w = 0.1600049638651493 * log(k1);
 
   } else if (x < 20000) {
-    k1 = 1.0L + (-3.16866642511229e11L + (3.420439800038598e10L +
-         (-1.501433652432257e9L + (3.44887729947585e7L + (-4.453783741137856e5L +
-         (3257.926478908996L + (-10.82545259305382L + (0.6898058947898353e-1L +
-         0.4703653406071575e-4L * x) * x) * x) * x) * x) * x) * x) * x) * x;
-    w = 0.9898045358731312e-1L * logl(k1);
+    k1 = 1.0 + (-3.16866642511229e11 + (3.420439800038598e10 +
+         (-1.501433652432257e9 + (3.44887729947585e7 + (-4.453783741137856e5 +
+         (3257.926478908996 + (-10.82545259305382 + (0.6898058947898353e-1 +
+         0.4703653406071575e-4 * x) * x) * x) * x) * x) * x) * x) * x) * x;
+    w = 0.9898045358731312e-1 * log(k1);
 
   } else {
-    k2 = 1.0L + logl(1.0L + x);
-    k1 = 1.0L / k2;
-    k3 = logl(k2);
-    w = k2-1-k3+(1+k3+(-1.0L/2.0L+(1.0L/2.0L)*k3*k3 +
-        (-1.0L/6.0L+(-1.0L+(-1.0L/2.0L+(1.0L/3.0L)*k3)*k3)*k3) * k1) * k1) * k1;
+    k2 = 1.0 + log(1.0 + x);
+    k1 = 1.0 / k2;
+    k3 = log(k2);
+    w = k2-1-k3+(1+k3+(-1.0/2.0+(1.0/2.0)*k3*k3 +
+        (-1.0/6.0+(-1.0+(-1.0/2.0+(1.0/3.0)*k3)*k3)*k3) * k1) * k1) * k1;
   }
   return w;
 }
 
-#if LNV_IS_QUAD
-static LNV _lambertw_fritsch_quad(LNV x, LNV w)
+#if LNV_MANT_DIG > DBL_MANT_DIG
+static LNV _lambertw_refine(LNV x, LNV w)
 {
   LNV w1 = 1 + w;
   LNV zn = loglnv(x/w) - w;
@@ -799,9 +845,9 @@ static LNV _lambertw_fritsch_quad(LNV x, LNV w)
 }
 #endif
 
-NV lambertw(NV x) {
-  const NV branch_limit = -(NV)LNVCONST(0.36787944117145);
-  long double w;
+LNV lambertw(LNV x) {
+  const LNV branch_limit = -LNVCONST(0.36787944117145);
+  double w;
   int i;
 
   if (isnan(x)) return x;
@@ -809,16 +855,16 @@ NV lambertw(NV x) {
   if (x < branch_limit)
     croak("Invalid input to LambertW:  x must be >= -1/e");
   if (x == INFINITY) return x;
-  if (x == 0.0L) return 0.0L;
+  if (x == 0.0) return 0.0;
 
-#if LNV_IS_QUAD
-  /* Don't narrow tiny or huge inputs to long double. */
+#if LNV_MANT_DIG > DBL_MANT_DIG
+  /* Keep tiny and huge arguments out of the double iteration. */
   if (fabslnv(x) < LNV_EPSILON/4) return x;  /* W(x) rounds to x. */
-  if (x > (NV)LDBL_MAX) {
+  if (x > DBL_MAX) {
     LNV lw = loglnv(x);
     lw -= loglnv(lw);
-    lw = _lambertw_fritsch_quad(x, lw);
-    return _lambertw_fritsch_quad(x, lw);
+    lw = _lambertw_refine(x, lw);
+    return _lambertw_refine(x, lw);
   }
 #endif
 
@@ -826,38 +872,37 @@ NV lambertw(NV x) {
     bool direct = x < -0.36768;
     LNV lw = _lambertw_puiseux(x, direct);
     if (direct) return lw;
-    w = lw;
+    w = (double)lw;
   } else {
-    w = _lambertw_approx(x);
+    w = _lambertw_approx((double)x);
   }
 
 #if 0  /* Halley */
-  long double lastw = w;
+  double lastw = w;
   for (i = 0; i < 100; i++) {
-    long double ew = expl(w);
-    long double wew = w * ew;
-    long double wewx = wew - x;
-    long double w1 = w + 1;
+    double ew = exp(w);
+    double wew = w * ew;
+    double wewx = wew - x;
+    double w1 = w + 1;
     w = w - wewx / (ew * w1 - (w+2) * wewx/(2*w1));
-    if (w != 0.0L && fabsl((w-lastw)/w) <= 8*LDBL_EPSILON) break;
+    if (w != 0.0 && fabs((w-lastw)/w) <= 8*DBL_EPSILON) break;
     lastw = w;
   }
 #else  /* Fritsch, see Veberic 2009.  1-2 iterations are enough. */
-  for (i = 0; i < 6 && w != 0.0L; i++) {
-    long double w1 = 1 + w;
-    long double zn = logl((long double)x/w) - w;
-    long double qn = 2 * w1 * (w1+(2.0L/3.0L)*zn);
-    long double en = (zn/w1) * (qn-zn)/(qn-2.0L*zn);
-    /* w *= 1.0L + en;  if (fabsl(en) <= 16*LDBL_EPSILON) break; */
-    long double wen = w * en;
-    if (isnan(wen)) return (NV)wen;
+  for (i = 0; i < 6 && w != 0.0; i++) {
+    double w1 = 1 + w;
+    double zn = log((double)x/w) - w;
+    double qn = 2 * w1 * (w1+(2.0/3.0)*zn);
+    double en = (zn/w1) * (qn-zn)/(qn-2.0*zn);
+    double wen = w * en;
+    if (isnan(wen)) return wen;
     w += wen;
-    if (fabsl(wen) <= 64*LDBL_EPSILON) break;
+    if (fabs(en) <= 64*DBL_EPSILON) break;
   }
 #endif
 
-#if LNV_IS_QUAD /* For quadmath, one high precision correction */
-  if (w != 0) return _lambertw_fritsch_quad(x, w);
+#if LNV_MANT_DIG > DBL_MANT_DIG /* Refine the double estimate in working precision. */
+  if (w != 0) return _lambertw_refine(x, w);
 #endif
 
   return w;
@@ -868,7 +913,7 @@ NV lambertw(NV x) {
 /*                        Chebyshev PSI / THETA                               */
 /******************************************************************************/
 
-NV chebyshev_psi(UV n)
+LNV chebyshev_psi(UV n)
 {
   UV k;
   SUM_INIT(sum);
@@ -1013,7 +1058,7 @@ static const cheby_theta_t _cheby_theta[] = { /* >= quad math precision */
 #define NCHEBY_VALS (sizeof(_cheby_theta)/sizeof(_cheby_theta[0]))
 #endif
 
-NV chebyshev_theta(UV n)
+LNV chebyshev_theta(UV n)
 {
   unsigned i = 0, batch;
   UV tp, startn, seg_base, seg_low, seg_high;
@@ -1060,14 +1105,8 @@ NV chebyshev_theta(UV n)
   }
 #else
   /* Bound the product even if a prime rounds up to the next power of two.
-   * When logl falls back to log, the product must also fit in double. */
-#if LNV_IS_QUAD
-  batch = (FLT128_MAX_EXP - 1) / (log2floor(n) + 1);
-#elif defined(HAS_LDBL_FUNCS)
-  batch = (LDBL_MAX_EXP - 1) / (log2floor(n) + 1);
-#else
-  batch = (DBL_MAX_EXP - 1) / (log2floor(n) + 1);
-#endif
+   * The product must fit in the argument type of loglnv. */
+  batch = (LNV_MATH_MAX_EXP - 1) / (log2floor(n) + 1);
   while (next_segment_primes(ctx, &seg_base, &seg_low, &seg_high)) {
     START_DO_FOR_EACH_SIEVE_PRIME( segment, seg_base, seg_low, seg_high ) {
       prod *= (LNV) p;
@@ -1093,12 +1132,12 @@ NV chebyshev_theta(UV n)
 
 #if 0
 /* This is the de Bruijn approximation, not exact! */
-static long double dickman_rho(long double u) {
+static LNV dickman_rho(LNV u) {
   int i;
-  long double zeta;
+  LNV zeta;
 
   if (u <= 1) return 1;
-  if (u <= 2) return 1-logl(u);
+  if (u <= 2) return 1-loglnv(u);
 
   /* Also see:
    *   Granville 2008   https://dms.umontreal.ca/~andrew/PDF/msrire.pdf
@@ -1110,11 +1149,11 @@ static long double dickman_rho(long double u) {
   /* Calculate zeta.  See Bach and Sorenson (2013) page 10 */
   zeta = 2*(u-1);
   for (i = 0; i < 7; i++) {
-    long double uz1 = 1 + u*zeta;
-    zeta = zeta - ( (zeta-logl(uz1))*uz1 ) / (uz1-u);
+    LNV uz1 = 1 + u*zeta;
+    zeta = zeta - ( (zeta-loglnv(uz1))*uz1 ) / (uz1-u);
   }
   /* Alternately:  zeta = -1/u - LambertW1(-exp(-1/u)/u) */
 
-  return expl(-u*zeta+Ei(zeta)) / (zeta * sqrtl(2*3.1415926535*u));
+  return explnv(-u*zeta+Ei(zeta)) / (zeta * sqrtlnv(2*3.1415926535*u));
 }
 #endif
