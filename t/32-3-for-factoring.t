@@ -44,6 +44,15 @@ subtest 'forfactored and squarefree iterators' => sub {
     forsquarefreeint { push @r, $_-$n } $n-4, $n+4;
     is_deeply(\@r, [-4,-1,3,4], "forsquarefreeint across 246 * 6637^2");
 
+    # The largest 32-bit prime squared is above IV_MAX.  Start on the
+    # square itself and include enough values to use the cofactor sieve.
+    my $sq = Math::Prime::Util::mulint(4294967291,4294967291);
+    @r = ();
+    forsquarefreeint { push @r, $_-$sq } $sq, $sq+48;
+    is_deeply(\@r, [1,2,4,5,6,9,10,12,13,14,16,18,21,22,24,25,28,29,30,
+                    32,33,34,36,37,38,40,41,42,45,46,48],
+              "forsquarefreeint starting at 4294967291^2");
+
     my $hi = ~0;
     @r = ();
     forsquarefreeint { push @r, $hi-$_ } $hi-4, $hi;

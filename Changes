@@ -46,6 +46,9 @@ Revision history for Perl module Math::Prime::Util
 
     [FUNCTIONALITY AND PERFORMANCE]
 
+    - Speed up XS forsquarefreeint for short intervals at large offsets.
+      Thanks to Scott Leibrand for PR #90.
+
     - Fix NaN results from nth_prime_power_approx, nth_prime_power_lower,
       and nth_prime_power_upper for large indices in pure Perl.  Start
       near the inverse logarithmic integral and refine with integer
