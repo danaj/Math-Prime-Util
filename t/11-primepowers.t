@@ -9,6 +9,7 @@ use Math::Prime::Util qw/prime_powers is_prime_power
                          prime_power_count_lower prime_power_count_upper
                          nth_prime_power nth_prime_power_approx
                          nth_prime_power_lower nth_prime_power_upper
+                         add1int sub1int powint
                          /;
 
 my $extra = defined $ENV{EXTENDED_TESTING} && $ENV{EXTENDED_TESTING};
@@ -46,6 +47,7 @@ plan tests =>   0   # is_prime_power (not tested here)
               + $extra * scalar(keys %samples)
               + 1   # nth_prime_power on 32-bit boundary
               + 9   # nth_prime_power bounds
+              + 1   # bigint inverses
               + 0;
 
 
@@ -192,6 +194,32 @@ is_deeply( [map { check_nth_bounds($_, $samples{$_}) } keys %samples],
            [map { 1 } keys %samples],
            "nth_prime_power bounds for small samples" );
 
+SKIP: {
+  skip "bigint prime-power inversions are slow without GMP", 1
+    unless $extra || Math::Prime::Util::prime_get_config->{'gmp'};
+  subtest 'bigint prime-power inversions' => sub {
+    # A267712 gives the index of the last prime power through 10^20.
+    my $n = '2220819603016308079';
+    my $x = powint(10,20);
+    my $lo = nth_prime_power_lower($n);
+    my $hi = nth_prime_power_upper(add1int($n));
+    my $a = nth_prime_power_approx($n);
+    ok($lo > 0 && $lo <= $x && $hi > $x, "bounds straddle 10^20");
+    ok($lo <= $a && $a <= $hi, "approximation between the bounds");
+
+    # The old 0.98 multiplier produced NaN for a BigInt lower limit.
+    $n = '1000000000000000012345';
+    $lo = nth_prime_power_lower($n);
+    $hi = nth_prime_power_upper($n);
+    $a = nth_prime_power_approx($n);
+    ok($lo <= $a && $a <= $hi, "finite estimates at index 10^21 + 12345");
+    ok(prime_power_count_upper(sub1int($lo)) < $n && prime_power_count_lower($hi) >= $n,
+       "count bounds certify both endpoints");
+    my $c = prime_power_count_approx($a);
+    ok($c == $n || ($c < $n && prime_power_count_approx(add1int($a)) > $n),
+       "inverse reaches the requested count or the lower side of a jump");
+  };
+}
 
 sub check_count_bounds {
   my($n, $count) = @_;

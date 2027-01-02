@@ -2863,12 +2863,77 @@ sub _simple_nth_prime_power_upper {
 sub _simple_nth_prime_power_lower {
   my $n = shift;
   return nth_prime_lower(int(0.65*$n)) if $n < 90;
-  int( 0.98 * Math::Prime::Util::nth_prime_lower($n) - 400 );
+  # Multiplying a BigInt by 0.98 can produce NaN.
+  my $p = Math::Prime::Util::nth_prime_lower($n);
+  Msubint(Mdivint(Mmulint(49,$p),50),400);
 }
+
+# Locate adjacent integers with count(lo) < n <= count(hi).  The
+# prime-power count is close to li(x), and the Ramanujan estimate to
+# li(x)-li(x/2).  Use the reciprocal derivative for the first correction
+# and integer secant steps thereafter.  Only the count determines which
+# side of the target a point belongs to.
+sub _invert_prime_estimate {
+  my($n,$which) = @_;
+  my $ram = $which eq 'ramanujan';
+  my $count = $ram              ? \&Math::Prime::Util::ramanujan_prime_count_approx
+            : $which eq 'lower' ? \&Math::Prime::Util::prime_power_count_upper
+            : $which eq 'upper' ? \&Math::Prime::Util::prime_power_count_lower
+            :                     \&Math::Prime::Util::prime_power_count_approx;
+  my $target = $ram ? Maddint($n,$n) : $n;
+  # Only the initial estimate needs a logarithm.  Avoid converting a
+  # large integer to NV, including when it is outside the NV range.
+  my $x = $target < 1e15
+        ? Mtoint(Math::Prime::Util::inverse_li_nv(0+"$target")+0.5)
+        : Math::Prime::Util::inverse_li($target);
+  my $len = length("$x");
+  my $l = ($len <= 15) ? log(0+"$x")
+                       : log(substr("$x",0,15)) + ($len-15)*log(10);
+  my $spacing = $ram ? 2*$l*($l-log(2))/($l-2*log(2)) : $l;
+  my $width = int(3*$spacing)+1;
+  my($lo,$hi,$chi,$prev,$prevd);
+  for (my $i = 0; ; $i++) {
+    my $c = $count->($x);
+    my $d = Msubint($n,$c);
+    # The difference of the two prime counts need not be monotone.
+    # Any match near our estimate is useful for the Ramanujan inverse.
+    return $x if $ram && $d == 0;
+    if ($d > 0) { $lo = $x; }
+    else        { ($hi,$chi) = ($x,$c); }
+    my $gap = defined $lo && defined $hi ? Msubint($hi,$lo) : undef;
+    last if defined $gap && $gap == 1;
+
+    my $next;
+    if ($i == 0) {
+      # Keep the residual out of floating point even for huge indices.
+      $next = Maddint($x,Mdivint(Mmulint($d,int($spacing*1e9)),1_000_000_000));
+    } elsif ($i < 10 && $d != $prevd) {
+      $next = Maddint($x,Mdivint(Mmulint($d,Msubint($x,$prev)),Msubint($prevd,$d)));
+    }
+    # On a plateau the previous point may still be far away.  Look a
+    # few spacings to the other side, expanding as needed, then bisect.
+    if (!defined $next || (defined $lo && $next <= $lo)
+                       || (defined $hi && $next >= $hi) || $next < 0) {
+      if (defined $gap && ($gap <= $width || $i >= 10)) {
+        $next = Maddint($lo,Mrshiftint($gap,1));
+      } else {
+        $next = $d > 0 ? Maddint($x,$width)
+              : $width < $x ? Msubint($x,$width) : 0;
+        $width = Maddint($width,$width);
+      }
+    }
+    ($prev,$prevd,$x) = ($x,$d,$next);
+  }
+  return $lo if $which eq 'lower';
+  return $hi if $which eq 'upper';
+  return $chi == $n ? $hi : $lo;  # use the lower side for a skipped count
+}
+
 sub nth_prime_power_lower {
   my($n) = @_;
   validate_integer_nonneg($n);
   return (undef,2,3,4,5,7,8,9)[$n] if $n < 8;
+  return _invert_prime_estimate($n,'lower') if $n > MPU_MAXPRIMEIDX;
   my($lo,$hi) = (_simple_nth_prime_power_lower($n), _simple_nth_prime_power_upper($n));
   _binary_search($n, $lo, $hi,
                  sub{Math::Prime::Util::prime_power_count_upper(shift)});
@@ -2877,6 +2942,7 @@ sub nth_prime_power_upper {
   my($n) = @_;
   validate_integer_nonneg($n);
   return (undef,2,3,4,5,7,8,9)[$n] if $n < 8;
+  return _invert_prime_estimate($n,'upper') if $n > MPU_MAXPRIMEIDX;
   my($lo,$hi) = (_simple_nth_prime_power_lower($n), _simple_nth_prime_power_upper($n));
   1+_binary_search($n, $lo, $hi,
                    sub{Math::Prime::Util::prime_power_count_lower(shift)});
@@ -2885,9 +2951,7 @@ sub nth_prime_power_approx {
   my($n) = @_;
   validate_integer_nonneg($n);
   return (undef,2,3,4,5,7,8,9)[$n] if $n < 8;
-  my($lo,$hi) = (_simple_nth_prime_power_lower($n), _simple_nth_prime_power_upper($n));
-  _binary_search($n, $lo, $hi,
-                 sub{Math::Prime::Util::prime_power_count_approx(shift)});
+  _invert_prime_estimate($n,'power');
 }
 sub nth_prime_power {
   my($n) = @_;
@@ -5897,13 +5961,27 @@ sub nth_ramanujan_prime_lower {
   return Mdivint(Mmulint(262,$nth),256) if $n < 1e10;
   $nth;
 }
+# A104272.  At small x, pi(x)-pi(x/2) can overestimate the count
+# appreciably, so use the first 64 Ramanujan primes directly.
+my @_small_ram = (
+  2,11,17,29,41,47,59,67,71,97,101,107,127,149,151,167,
+  179,181,227,229,233,239,241,263,269,281,307,311,347,349,367,373,
+  401,409,419,431,433,439,461,487,491,503,569,571,587,593,599,601,
+  607,641,643,647,653,659,677,719,727,739,751,769,809,821,823,827
+);
 sub nth_ramanujan_prime_approx {
   my($n) = @_;
   validate_integer_nonneg($n);
   return undef if $n == 0;
-  return (2,11)[$n-1] if $n <= 2;
-  my($lo,$hi) = (nth_ramanujan_prime_lower($n),nth_ramanujan_prime_upper($n));
-  $lo + (($hi-$lo)>>1);
+  return $_small_ram[$n-1] if $n <= @_small_ram;
+  # In the prime cache range pi(x)-pi(x/2) can hit the same target
+  # many times.  Bisect from zero to a power of two so growing the
+  # cache preserves the earlier subdivisions of the search interval.
+  if ($n <= $#_primes_small) {
+    my $hi = Mlshiftint(1,3+Mlogint($_primes_small[-1],2));
+    return 1 + _binary_search($n,0,$hi,\&ramanujan_prime_count_approx);
+  }
+  _invert_prime_estimate($n,'ramanujan');
 }
 sub ramanujan_prime_count_upper {
   my($n) = @_;
@@ -5926,13 +6004,10 @@ sub ramanujan_prime_count_lower {
 sub ramanujan_prime_count_approx {
   my($n) = @_;
   validate_integer_nonneg($n);
-  return (($n < 2) ? 0 : 1) if $n < 11;
-  #$n = _upgrade_to_float($n) if ref($n) || $n > 2e16;
-  my $lo = ramanujan_prime_count_lower($n);
-  my $hi = ramanujan_prime_count_upper($n);
-  _binary_search($n, $lo, $hi,
-                 sub{Math::Prime::Util::nth_ramanujan_prime_approx(shift)},
-                 sub{ ($_[2]-$_[1])/$_[1] < 1e-15 } );
+  return 1 + _binary_search($n+1,0,scalar @_small_ram,sub { $_small_ram[$_[0]] })
+    if $n <= $_small_ram[-1];
+  return Msubint(Math::Prime::Util::prime_count_approx($n),
+                 Math::Prime::Util::prime_count_approx(Mrshiftint($n,1)));
 }
 
 sub _sum_primes_n {

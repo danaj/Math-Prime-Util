@@ -1587,6 +1587,8 @@ Given a non-negative integer C<n>, returns the C<n>-th prime power.
 
 Given a non-negative integer C<n>, quickly returns a
 good estimate of the C<n>-th prime power.
+The pure Perl implementation uses C<inverse_li($n)> as a starting
+point and refines the estimate using L</prime_power_count_approx>.
 
 =head2 nth_prime_power_lower
 
@@ -1793,6 +1795,9 @@ the Ramanujan primes.
 =head2 ramanujan_prime_count_approx
 
 A fast approximation of the count of Ramanujan primes under C<n>.
+After a small table, both XS and pure Perl estimate the number of
+primes in C<(n/2, n]> using L</prime_count_approx>.  This estimate
+can decrease as C<n> increases.
 
 =head2 ramanujan_prime_count_lower
 
@@ -2051,6 +2056,7 @@ Like the other C<nth_> functions, C<undef> is returned for C<n == 0>.
 =head2 nth_ramanujan_prime_approx
 
 A fast approximation of the Nth Ramanujan prime.
+For larger indices this inverts L</ramanujan_prime_count_approx>.
 
 =head2 nth_ramanujan_prime_lower
 

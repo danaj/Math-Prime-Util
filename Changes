@@ -46,6 +46,15 @@ Revision history for Perl module Math::Prime::Util
 
     [FUNCTIONALITY AND PERFORMANCE]
 
+    - Fix NaN results from nth_prime_power_approx, nth_prime_power_lower,
+      and nth_prime_power_upper for large indices in pure Perl.  Start
+      near the inverse logarithmic integral and refine with integer
+      interpolation.
+
+    - Use the difference of prime count estimates at x and x/2 for
+      ramanujan_prime_count_approx in pure Perl, as in XS.  Invert
+      this estimate for nth_ramanujan_prime_approx.
+
     - Improve almost_prime_count_approx and nth_almost_prime_approx in
       XS and pure Perl.  Estimate counts directly for k >= 3 and smooth
       the transitions at powers of two.
